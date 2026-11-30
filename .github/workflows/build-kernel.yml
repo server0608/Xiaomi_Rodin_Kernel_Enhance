@@ -126,7 +126,7 @@ jobs:
       - name: Validate BakaSU/SUSFS helper interface
         run: |
           python3 .github/scripts/ksu_susfs_compat.py
-          git diff --exit-code -- drivers/kernelsu/feature/selinux_hide.c
+          git diff --exit-code -- drivers/kernelsu/
 
       - name: Free disk space
         run: |
