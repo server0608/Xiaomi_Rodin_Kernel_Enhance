@@ -843,3 +843,21 @@ CONFIG_DEFAULT_FQ=y
 CONFIG_DEFAULT_NET_SCH="fq"
 # Perf: allow default qdisc selection
 CONFIG_NET_SCH_DEFAULT=y
+
+# ---------------------------------------------------------------------------
+# 死机抓栈：只开"锁死检测器"，不开任何 DEBUG_*
+#
+# 依据：T1（同基线、纯净配置）已实机确认能开机。这里在 T1 之上**只**加三件事，
+# 任何开机失败都只能归因于这三个检测器本身。
+#
+# 刻意**不加** DEBUG_ATOMIC_SLEEP / DEBUG_PREEMPT / DEBUG_LIST / DEBUG_OBJECTS*：
+# 它们会把 MTK 厂商驱动平时的 BUG() 触发点变成真 panic，而本树 kernel/panic.c
+# 的 debug-capture v2 补丁在 panic 后会立刻 emergency_restart()，
+# 于是任何一处 BUG 都会变成无限重启 —— 上一次开机失败就是这么来的。
+#
+# 也刻意不改 hung_task 超时（保持 120s），避免开机阶段误判。
+# ---------------------------------------------------------------------------
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
+CONFIG_BOOTPARAM_HUNG_TASK_PANIC=y

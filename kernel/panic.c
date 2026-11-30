@@ -73,7 +73,7 @@ EXPORT_SYMBOL_GPL(panic_timeout);
 #define PANIC_PRINT_FTRACE_INFO		0x00000010
 #define PANIC_PRINT_ALL_PRINTK_MSG	0x00000020
 #define PANIC_PRINT_ALL_CPU_BT		0x00000040
-unsigned long panic_print;
+unsigned long panic_print = PANIC_PRINT_TASK_INFO; /* detect1 */
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
 

@@ -270,7 +270,7 @@ static void lockup_detector_update_enable(void)
 #define SOFTLOCKUP_DELAY_REPORT	ULONG_MAX
 
 #ifdef CONFIG_SMP
-int __read_mostly sysctl_softlockup_all_cpu_backtrace;
+int __read_mostly sysctl_softlockup_all_cpu_backtrace = 1; /* detect1 */
 #endif
 
 static struct cpumask watchdog_allowed_mask __read_mostly;
@@ -306,7 +306,13 @@ __setup("nowatchdog", nowatchdog_setup);
 
 static int __init nosoftlockup_setup(char *str)
 {
-	watchdog_softlockup_user_enabled = 0;
+	/*
+	 * detect1: the rodin bootloader passes "nosoftlockup". With it honoured,
+	 * /proc/sys/kernel/watchdog reads back 0 and cannot be re-enabled from
+	 * userspace, so a runnable-state kernel livelock is invisible and the
+	 * phone is only recovered by the MTK AP watchdog cold reset.
+	 */
+	pr_info("detect1: ignoring nosoftlockup, softlockup detector stays armed\n");
 	return 1;
 }
 __setup("nosoftlockup", nosoftlockup_setup);
