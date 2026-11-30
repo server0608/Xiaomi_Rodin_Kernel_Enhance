@@ -1,6 +1,6 @@
 # 项目状态台账
 
-> 最后更新：2026-11-27
+> 最后更新：2026-12-01
 > 本文件记录**客观事实**（版本、提交、配置），决策理由见
 > [`PATCH-AUDIT.md`](PATCH-AUDIT.md)，硬约束见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -11,14 +11,19 @@
 | 设备 | Redmi Turbo 4 / POCO X7 Pro，代号 `rodin` |
 | 系统 | HyperOS 3 / HyperOS 4（实测含 `OS4.0.0.15.XPTCNXM` / Android 17） |
 | GKI 世代 | `android15-6.6`（命名指内核分支，非设备 Android 版本） |
-| 内核版本 | **6.6.144**（已实机验证稳定） |
+| 内核版本 | **6.6.144**（已实机验证稳定 36h+） |
 | AOSP 合并基线 | `android15-6.6-lts` @ `1c39bb5f635a`（本地合并提交 `76219f706bf4`） |
-| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.162` / `6.6.163`，因整机死机回归暂隔离于实验分支 `exp/6.6.162-susfs24`（见 §9.7） |
-| 稳定回退基线 | `7a6714fea2d9`（内核源码等同已稳跑 36h+ 的 `fc96916230e9`） |
+| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.163`，但 **6.6.162 及以后在实机上开相机必死机**，因此**冻结在 6.6.144**（结论见 §9.7） |
+| SuSFS | **v2.4.0**（`f98f082`，已实机验证稳定） |
+| BakaSU | **`6a9851e0`**（`v4.2.0-rc3`，Version Code **35292**） |
+| 稳定回退基线 | `90b552b79c82` 及更早的 `7a6714fea2d9`（内核源码等同稳跑 36h+ 的 `fc96916230e9`） |
 
-当前主分支 `bsp-rodin-v-oss-bp` 固定在已验证稳定的 **6.6.144 + BakaSU `7b65bde0` + SuSFS `v2.3.0`**，
-并将 `6.6.162/6.6.163 + SuSFS v2.4.0 + BakaSU 57b2db60/cac1e793` 完整保留在
-`exp/6.6.162-susfs24`（`cfa5202c04bb`）待后续隔离排查。
+主分支 `bsp-rodin-v-oss-bp` 固定为实测稳定的组合：
+**6.6.144 + SuSFS v2.4.0 + BakaSU `6a9851e0`（35292）**。
+
+2026-12-01 已经用实机把死机回归的归因定死：**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更，
+SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/root 组件 + 稳定的内核基线」
+这个组合是可以同时成立的，不必为了新 SuSFS 去追 LTS。
 
 ## 2. 调度 backport 清单
 
@@ -104,9 +109,9 @@
 
 | 项 | 值 |
 |---|---|
-| 内核模块 | BakaSU（ReSukiSU 分支），commit `7b65bde0`（`KSU_LOCAL_VERSION = 4562`） |
-| 版本号 | **35262**，UAPI 6 |
-| SuSFS | 2.3.0 |
+| 内核模块 | BakaSU（ReSukiSU 分支），commit `6a9851e0`（`KSU_LOCAL_VERSION = 4592`） |
+| 版本号 | **35292**（`KSU_VERSION = 30000 + 4592 + 700`），UAPI 6 |
+| SuSFS | **2.4.0**（`f98f082`） |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
 
@@ -328,45 +333,95 @@ adb shell su -c 'dmesg | grep "keeping MGLRU"'
 关闭标准机制。遇到异常行为时，应比对 init.rc 的写入与本内核实际提供的
 sysfs 节点。
 
-## 9.7 6.6.162 + SuSFS v2.4.0 / BakaSU 57b2db60 整机死机回归记录（2026-11-27）
+## 9.7 整机死机回归的最终归因（2026-11-27 发现，2026-12-01 定位完毕）
 
-### 现象与基线对照
+### 结论先行
 
-- **故障版本**：`6.6.162`（合并 `aosp/android15-6.6-lts` @ `8e5968bb7aca`）+ SuSFS v2.4.0（`f98f082`）+ BakaSU `57b2db60`（`35285`），现已完整隔离至分支 `exp/6.6.162-susfs24`（含次日夜间自动同步的 `6.6.163` / `cac1e793` 提交 `cfa5202c04bb`）。
-- **实机症状**（`rodin` / `OS4.0.0.15.XPTCNXM` / Android 17）：
-  - 启动相机后 **20–40 秒**稳定复现整机卡死，待机约 4 分钟偶发同样卡死；
-  - 现场采样（`live2/heartbeat.log`）记录到启动相机后 7 秒内 swap 暴涨 **+380 MB**（880 MB → 1260 MB）、最高温飙至 **95°C**（`94999`）、`procs_blocked=0`，随后彻底断联并由 MTK AP watchdog 触发硬复位（`aee_aed.pureason=RebootException` / `aee_aed.poffreason=Cold_reset`）；
-  - `pstore` / `ramoops` 为空，无 kernel oops/panic。
-- **对照验证**：`6.6.144`（`fc96916230e9`）此前连续稳定运行 **36 小时以上**（正常关机 `[129642s]`）；2026-11-27 实机刷回 `6.6.144` 后已恢复稳定。
+**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更。SuSFS v2.4.0 与 BakaSU 均无责。**
 
-### 现场日志盲区（后续排查须避坑）
+### 数据点（全部为实机结果）
 
-1. `cat /dev/kmsg` 会从开机历史最旧条目开始倒灌，断联时日志仅追到 `up=96s`，错过了死机前最后 114 秒（`up=210s`）；后续实机抓日志必须改用 `dmesg -w`（跳过历史）。
-2. `CONFIG_HARDLOCKUP_DETECTOR` 未启用；cmdline 含 `nosoftlockup` 导致运行时 `watchdog=0`；`hung_task`（60s）仅检测 `D` 态进程，对 `procs_blocked=0` 的可运行态死循环或关中断死锁完全失明。
+| 组合 | 结果 |
+|---|---|
+| 6.6.144 + SuSFS v2.3.0 + BakaSU `7b65bde0`（`fc96916230e9`） | 稳跑 **36h+** |
+| 6.6.162 + SuSFS v2.4.0 + BakaSU `57b2db60`（`6cacfd651ed7`） | 能开机，开相机 20–40s 整机卡死 |
+| 6.6.163 + SuSFS v2.4.0 + **旧** BakaSU `cac1e793`（T1，零调试选项） | 能开机，开相机**同样卡死** |
+| **6.6.144 + SuSFS v2.4.0 + BakaSU `6a9851e0`（`bc260f6bc7a7`）** | **一点毛病都没有** |
 
-### 已排除方向（离线验证）
+前三个点排除了 BakaSU 与调试选项；第四个点（在已验证的稳定基线之上**只**替换 SuSFS 与 BakaSU）
+直接证明 SuSFS v2.4.0 无罪 —— 于是只剩 LTS。
 
-- **厂商模块 ABI / CRC 漂移（排除）**：274 个 `/vendor/lib/modules/*.ko` 均基于 `6.6.77` 编译。对比 `6.6.144` 与 `6.6.162` 产出的 `vmlinux.symvers`，5 个核心厂商模块（`mali_kbase_mt6899_r49`、`scheduler`、`mtk_c2ps`、`task_turbo`、`fpsgo`）的 CRC 差异集合完全一致；16,727 个公共导出符号仅 55 个变动，零个涉及 sched/UFS/Mali/IOMMU/thermal/cpufreq/camera。
-- **核心结构体布局漂移（排除）**：`pahole --sizes` 确认 `task_struct`、`rq`（`CONFIG_SCHED_CORE` 未启用）、`cfs_rq`、`sched_entity`、`page`、`mm_struct` 尺寸与 `6.6.144` 一致。
-- **合并冲突与 `priority_uid_filter` RCU 怀疑（排除）**：复核 `bf641bbe26e9` 冲突文件（含 `ufs-mcq.c`、`mm/vmscan.c`、`fair.c`、`cpufreq_schedutil.c`）均正常；`susfs_is_priority_uid_filtered()` 全部 4 处调用均在 `rcu_read_lock()` 内。
+### 症状特征（用于后续 LTS 追查）
 
-### 静态审计定位的两条独立嫌疑线
+- 启动相机后 **20–40 秒**稳定复现整机卡死，待机约 4 分钟偶发同样卡死；
+- 现场采样（`live2/heartbeat.log`）：启动相机后 7 秒内 swap 暴涨 **+380 MB**（880 → 1260 MB）、
+  最高温飙至 **95°C**（`94999`）、`procs_blocked=0`，随后彻底断联，
+  最终由 MTK AP watchdog 硬复位（`aee_aed.pureason=RebootException` / `poffreason=Cold_reset`）；
+- `pstore` / `ramoops` 为空，无 kernel oops/panic。
 
-- **嫌疑线 A（`6.6.144 → 6.6.162` LTS / 小米 GKI）**：
-  1. `arch/arm64/mm/fault.c` 新增导出到 `abi_gki_aarch64_xiaomi` 的 per-VMA-lock 缺页钩子（`3cf00dca4aad` / `8a74f0885234`），包含无上限的 `if (vma_retry) goto lock_vma;` 重试循环；需在设备连上 ADB 时扫描全部 274 个 `/vendor/lib/modules/*.ko` 确认是否有模块绑定。
-  2. `mm/vmscan.c` revert `4fbde4d4c15f` 并新增 5 个回收 vendor hooks；`CONFIG_ARM64_ERRATUM_3821522=y` 命中 Cortex-A725 并关闭 AMU 频率不变性；`kernel/futex/core.c` 修改 `handle_futex_death()`。
-- **嫌疑线 B（SuSFS v2.4.0 + BakaSU `57b2db60`，已实锤多项代码缺陷）**：
-  1. **CRITICAL**：`fs/susfs.c` 中 `watch_one_dir()` 出错路径 `path_put(&wd->kpath)` 后未清零，`susfs_sdcard_cleanup_fn()` 再次 `path_put()`（双重释放）。
-  2. **CRITICAL**：`fs/namespace.c` 中 `susfs_get_non_sus_vfsmnt_from_vfsmnt()` 异常分支未持引用返回 `vfsmnt`，而 `fs/statfs.c` 与 `fs/susfs.c` 调用方无条件 `dput()`/`mntput()`。
-  3. **HIGH**：`fs/susfs.c` 移除 `susfs_is_inode_sus_path()` 外层 `umounted` 门控并默认开启日志；`fs/statfs.c` 未对 `d_backing_inode()` 判空。
-  4. **HIGH**：`fs/notify/fdinfo.c` 在持有 `group->mark_mutex` 期间执行 `GFP_KERNEL`、`d_path()` 与 `kern_path()`（存在锁序反转风险）。
-  5. **HIGH**：`fs/susfs.c` 中 `SUS_TYPE_HLIST` 未存 `type_value` 导致哈希碰撞误隐藏正常 SELinux 类型；`selinux_hide` 持双互斥锁调用 `stop_machine()`、`fake_status` 页缺引用计数，且新增 `susfs_selinux_inode_setxattr()` 接管 `setxattr`。
+### 现场日志的两个盲区（务必记住）
 
-### 后续恢复排查入口（暂缓，按需重启）
+1. `cat /dev/kmsg` 会从 ring buffer 最旧条目开始倒灌，断联时日志仅追到 `up=96s`，
+   错过了死机前最后 114 秒。**必须改用 `dmesg -w`**（见 `kernel-diag/capture-crash.sh`）。
+2. `CONFIG_HARDLOCKUP_DETECTOR` 未启用；cmdline 含 `nosoftlockup` 导致运行时
+   `/proc/sys/kernel/watchdog` 读回 `0` 且无法从用户态重新打开；`hung_task`（120s）
+   仅检测 `D` 态进程，对 `procs_blocked=0` 的可运行态死循环或关中断死锁完全失明。
 
-1. 先只读 ADB 扫描 274 个 `/vendor/lib/modules/*.ko` 是否引用上述 7 个新增 vendor hooks，确认嫌疑线 A1。
-2. 刷入已离线编译的纯合并二分包（`04feff837145`：`6.6.162` + 旧稳定 SuSFS v2.3.0 / BakaSU `7b65bde0`，免换管理器）测相机 1 分钟，一步分清锅在 A 还是 B。
-3. 无论二分结果如何，合入 SuSFS v2.4.0 前必须先修复嫌疑线 B 已实锤缺陷；若需在内核抓栈，临时调试包开启 `CONFIG_PROVE_LOCKING=y`、`CONFIG_DEBUG_ATOMIC_SLEEP=y`、`CONFIG_HARDLOCKUP_DETECTOR=y` 并改用 `dmesg -w`。
+### 一次自身造成的事故（教训，勿重复）
+
+为抓栈而一次性开启 `DEBUG_ATOMIC_SLEEP` / `DEBUG_PREEMPT` / `DEBUG_LIST` /
+`DEBUG_OBJECTS{,_TIMERS,_WORK}` 后，内核**开不了机**。原因链：
+
+```
+厂商驱动平时的 BUG() 触发点  ->  DEBUG_* 把它变成真 BUG
+    ->  panic_on_oops = 1（本树写死）
+    ->  kernel/panic.c 的 debug-capture v2 补丁 panic 后立刻 emergency_restart()
+    ->  无限重启
+```
+
+**规则：本机 274 个厂商 `.ko` 是强加载（`CONFIG_MODULE_FORCE_LOAD=y`）的，
+不要在同一个包里堆调试选项；要开就一次只开一个、且必须先确认同基线纯净配置能开机。**
+
+另外，以下选项会**改变冻结 ABI 结构体大小**，永久禁止开启：
+
+| 选项 | 被撑大的类型（实测） |
+|---|---|
+| `PROVE_LOCKING` / `LOCKDEP` | `spinlock_t`、`struct mutex`、`wait_queue_head` |
+| `DEBUG_SPINLOCK` | `arch_spinlock_t` |
+| `DEBUG_MUTEXES` | `struct mutex` |
+| `TRACE_IRQFLAGS`（IRQSOFF/PREEMPT tracer 依赖） | `struct task_struct` |
+| `FUNCTION_GRAPH_TRACER` | `struct task_struct` 4800 → 4864 |
+| `FUNCTION_TRACER` | `struct perf_event` +216、`struct module` +64 |
+
+### 已排除的方向（离线验证，避免重复调研）
+
+- **厂商模块 ABI/CRC 漂移**：5 个核心厂商模块（`mali_kbase_mt6899_r49`、`scheduler`、
+  `mtk_c2ps`、`task_turbo`、`fpsgo`）在 6.6.144 与 6.6.162 下的 CRC 差异集合完全一致；
+  16,727 个公共导出符号仅 55 个变动，零个涉及 sched/UFS/Mali/IOMMU/thermal/cpufreq/camera。
+- **核心结构体布局漂移**：`pahole --sizes` 确认 `task_struct`、`rq`、`cfs_rq`、`sched_entity`、
+  `page`、`mm_struct` 在 6.6.144 与 6.6.162 下一致。
+- **合并冲突**：`bf641bbe26e9` 的 36 个冲突文件复核正常；MGLRU 与 BBRv3/FQ 硬锁完整保留。
+- **`priority_uid_filter` 缺 RCU 锁**：4 处调用均在 `rcu_read_lock()` 内，已证伪。
+
+### 关于 SuSFS v2.4.0 的静态审计结论（不影响放行，但值得上游修）
+
+2026-11-27 的深度审计在 v2.4.0 中查到若干真实缺陷（双 `path_put`、`statfs` 引用计数失衡、
+`sus_path` 去掉 umounted 门控、`inotify_fdinfo` 持 `mark_mutex` 睡眠、`SUS_TYPE_HLIST` 缺
+`type_value` 键、`selinux_hide` 的 `fake_status` 页缺引用计数等）。这些**不是本次死机的原因**
+（第四个数据点已证明），仍建议在方便时以独立补丁形式修复或上报上游。
+
+### 若将来要重新追 LTS（入口，按需重启）
+
+1. 分支 `exp/6.6.163-detect1` 存有 **D1 内核**：T1 基线 + 仅锁死检测器
+   （`HARDLOCKUP_DETECTOR` buddy 变体、`BOOTPARAM_*_PANIC`、屏蔽 `nosoftlockup`、
+   `softlockup_all_cpu_backtrace=1`、`panic_print=TASK_INFO`），无任何 `DEBUG_*`。
+   卡死时会先 panic 并把全 CPU 栈写进 pstore，再 warm reboot。
+2. 静态审计留下的首要嫌疑：`arch/arm64/mm/fault.c` 新增的 per-VMA-lock 缺页 vendor hooks
+   （`3cf00dca4aad` / `8a74f0885234`，含无上限 `goto lock_vma` 重试循环）、
+   `mm/vmscan.c` 的回收改动、`kernel/futex/core.c` 的 `handle_futex_death()`。
+   6.6.162→6.6.163 合入了一大批 VM/VMA-lock 重构 backport，值得优先查。
+3. 需要二分时，LTS 侧请逐个 `6.6.145..6.6.163` 单步合并（不要跨版本），
+   每步都用同一份 `gki_defconfig` 并跑 `scripts/abi-guard.py`。
 
 ## 10. 每次刷机前的强制检查
 

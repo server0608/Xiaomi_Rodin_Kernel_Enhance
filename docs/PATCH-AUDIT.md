@@ -331,10 +331,34 @@ definition {
 
 ## 暂缓 / 隔离的升级批次
 
-### 2026-11-27：`android15-6.6-lts` 6.6.162 + SuSFS v2.4.0 + BakaSU `57b2db60` 整机死机回归
+### 2026-12-01 结论：`android15-6.6-lts` 6.6.162 及以后**不可用于本机**
 
-- **范围**：合并 AOSP `android15-6.6-lts`（`8e5968bb7aca`，Linux `6.6.162`，后夜间同步至 `6.6.163`）+ SuSFS v2.4.0（`f98f082`）+ BakaSU `57b2db60`/`cac1e793`。
-- **实机结果**：启动相机 20–40 秒稳定复现整机卡死（7 秒 swap +380 MB、95°C、`procs_blocked=0`），待机约 4 分钟偶发同样卡死，最终由 MTK AP watchdog 冷复位；`6.6.144`（`fc96916230e9`）实机对照稳定 36h+，刷回后恢复正常。
-- **处理**：完整提交链已保留在实验分支 `exp/6.6.162-susfs24`（`cfa5202c04bb`），主分支 `bsp-rodin-v-oss-bp` 回退至稳定 `6.6.144`（`7a6714fea2d9`），并暂停三个工作流的定时 `schedule`。
-- **结论**：暂缓升级。离线静态审计已排除 vendor `.ko` CRC/ABI 漂移与核心结构体尺寸漂移，并将根因范围收窄至两条独立线索（`6.6.162` 小米 per-VMA-lock 缺页重试钩子/MGLRU 改动 vs SuSFS v2.4.0 双 `path_put`、`statfs` 引用计数失衡、去门控热路径、`inotify_fdinfo` 持锁睡眠、`SUS_TYPE_HLIST` 缺键与 `selinux_hide` 缺陷），详见 [`PROJECT-STATE.md`](PROJECT-STATE.md) §9.7。
+整机死机回归已用实机四点对照定死，元凶是 **LTS `6.6.144 → 6.6.162/163`**：
+
+| 组合 | 结果 |
+|---|---|
+| 6.6.144 + SuSFS v2.3.0 + BakaSU `7b65bde0` | 稳跑 36h+ |
+| 6.6.162 + SuSFS v2.4.0 + BakaSU `57b2db60` | 开相机 20–40s 整机卡死 |
+| 6.6.163 + SuSFS v2.4.0 + 旧 BakaSU `cac1e793`（零调试选项） | 开相机同样卡死 |
+| **6.6.144 + SuSFS v2.4.0 + BakaSU `6a9851e0`** | **完全正常** |
+
+- **SuSFS v2.4.0 与 BakaSU 均无责**，可以作为正式组件保留。
+- **LTS 冻结在 6.6.144**；6.6.162/6.6.163 的完整历史保留在实验分支
+  `exp/6.6.162-susfs24` / `exp/6.6.163-debug` / `exp/6.6.163-detect1`。
+- 恢复 LTS 跟进的前置条件：先用 `exp/6.6.163-detect1` 那版「T1 基线 + 仅锁死检测器」
+  内核抓到死机栈，把范围收窄到具体子系统，再考虑单步 6.6.145…6.6.163 合并。
+- 详见 [`PROJECT-STATE.md`](PROJECT-STATE.md) §9.7。
+
+### 附：一次自身造成的构建事故（2026-11-30，勿重复）
+
+把 `DEBUG_ATOMIC_SLEEP` / `DEBUG_PREEMPT` / `DEBUG_LIST` / `DEBUG_OBJECTS{,_TIMERS,_WORK}`
+一次性全开，配合本树 `panic_on_oops = 1` 与 `kernel/panic.c` 的 debug-capture v2
+「panic 后立刻 emergency_restart」，任何厂商驱动的 `BUG()` 都变成无限重启 ——
+该包实测**开不了机**。
+
+规则：这四项不要与 `panic_on_oops` 同包堆叠；要开就一次只开一项，
+且必须先确认同基线纯净配置能开机。另外 `PROVE_LOCKING` / `DEBUG_SPINLOCK` /
+`DEBUG_MUTEXES` / `TRACE_IRQFLAGS` / `FUNCTION_TRACER` / `FUNCTION_GRAPH_TRACER`
+会撑大冻结 ABI 类型（`task_struct`、`perf_event`、`module`、`spinlock_t`、`mutex`），
+永久禁止开启。
 
