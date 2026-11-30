@@ -16,7 +16,7 @@
 
 ### Root 与隐藏
 - 内置 **BakaSU**（原 ReSukiSU），集成自 [`Baka-SU/BakaSU`（`main`）](https://github.com/Baka-SU/BakaSU/tree/main)
-- 内置 **SuSFS**，集成自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
+- 内置 **SuSFS v2.4.0**，集成自**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)（`f98f082`）；本仓库额外的 SELinux 隐藏增强补丁（`55_selinux_hook_hide_susfs_artifacts`、`56_selinuxfs_hide_sensitive_av`）取自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
 - 具备对应用隐藏可疑 SELinux 上下文/规则的能力，绑定在 SuSFS AVC 日志欺骗开关
 
 ### 防格机

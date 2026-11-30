@@ -78,18 +78,31 @@ rsync -rv <源仓库>/kernel/ ./kernelsu/  # 完整同步（保留符号链接�
 
 ### 1.2 同步其它内核侧 SUSFS 文件
 
-落地不只是拷贝 `drivers/kernelsu`，SUSFS 内核文件也要与源保持一致（落地完成后验证）：
+> **来源已变更**：本仓库的 SUSFS 内核侧文件自 v2.4.0 起取自**官方**
+> [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)（`f98f082`），
+> 不再使用 `omajili-manbu/susfs4ksu` 的 `-mod` 分支副本。
+> `omajili-manbu` 分支现在**只**用于下面 1.3 的两个自定义补丁（`55_*` / `56_*`）
+> 以及全新建树时的 bootstrap。
+>
+> 当前树内版本：`grep SUSFS_VERSION <内核根>/include/linux/susfs.h` → `"v2.4.0"`
+
+落地不只是拷贝 `drivers/kernelsu`，SUSFS 内核文件也要与官方源保持一致（落地完成后验证）：
 
 ```bash
-diff <源根>/susfs4ksu/kernel_patches/include/linux/susfs.h  <内核根>/include/linux/susfs.h
-diff <源根>/susfs4ksu/kernel_patches/fs/susfs.c              <内核根>/fs/susfs.c
-# susfs_def.h 同理：来自 susfs4ksu/kernel_patches/include/linux/susfs_def.h
+SUSFS=<官方 susfs4ksu 检出目录>/kernel_patches
+diff $SUSFS/include/linux/susfs.h     <内核根>/include/linux/susfs.h
+diff $SUSFS/fs/susfs.c                <内核根>/fs/susfs.c
+diff $SUSFS/include/linux/susfs_def.h <内核根>/include/linux/susfs_def.h
 ```
 
 ### 1.3 内核侧补丁（50/55/56）状态
 
-- 内核侧补丁（如 `50_add_susfs_in_ath-6.1.patch`、`55_selinux_hook_hide...`、
-  `56_selinuxfs_hide...`）来自 `susfs4ksu/kernel_patches/`。
+- `50_add_susfs_in_gki-android15-6.6.patch` 来自**官方** `susfs4ksu/kernel_patches/`
+  （仅全新建树时需要）。
+- `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`
+  是本仓库的自定义增强，来自
+  [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
+  的 `kernel_patches/`。
 - 若这些补丁**已打在树里**，再落地时不需要重复 `git apply`（会因已应用而失败）。
 - 可用 `git apply --check` 判断；失败通常意味着已应用。
 

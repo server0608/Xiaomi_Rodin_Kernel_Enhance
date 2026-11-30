@@ -111,7 +111,8 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
 |---|---|
 | 内核模块 | BakaSU（ReSukiSU 分支），commit `6a9851e0`（`KSU_LOCAL_VERSION = 4592`） |
 | 版本号 | **35292**（`KSU_VERSION = 30000 + 4592 + 700`），UAPI 6 |
-| SuSFS | **2.4.0**（`f98f082`） |
+| SuSFS | **2.4.0**（`f98f082`，**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)） |
+| SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
 

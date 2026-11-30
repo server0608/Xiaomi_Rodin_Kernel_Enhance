@@ -16,7 +16,7 @@ An enhanced Android kernel for Xiaomi **rodin** devices, built on top of Xiaomi'
 
 ### Root & Hiding
 - **BakaSU** (formerly ReSukiSU) built-in, integrated from [`Baka-SU/BakaSU` (`main`)](https://github.com/Baka-SU/BakaSU/tree/main)
-- **SuSFS** built-in, integrated from [`omajili-manbu/susfs4ksu` (`gki-android15-6.6-mod`)](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
+- **SuSFS v2.4.0** built-in, integrated from **upstream** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) (`f98f082`); this repo's extra SELinux hiding patches (`55_selinux_hook_hide_susfs_artifacts`, `56_selinuxfs_hide_sensitive_av`) come from [`omajili-manbu/susfs4ksu` (`gki-android15-6.6-mod`)](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
 - Able to hide suspicious SELinux contexts/rules from apps, tied to the SuSFS AVC log spoofing switch
 
 ### Brick Protection
