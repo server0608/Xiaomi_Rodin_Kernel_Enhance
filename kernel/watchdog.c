@@ -270,7 +270,7 @@ static void lockup_detector_update_enable(void)
 #define SOFTLOCKUP_DELAY_REPORT	ULONG_MAX
 
 #ifdef CONFIG_SMP
-int __read_mostly sysctl_softlockup_all_cpu_backtrace;
+int __read_mostly sysctl_softlockup_all_cpu_backtrace = 1; /* crash-capture-v4 */
 #endif
 
 static struct cpumask watchdog_allowed_mask __read_mostly;
@@ -306,7 +306,15 @@ __setup("nowatchdog", nowatchdog_setup);
 
 static int __init nosoftlockup_setup(char *str)
 {
-	watchdog_softlockup_user_enabled = 0;
+	/*
+	 * crash-capture-v4: the rodin bootloader passes "nosoftlockup" (visible in
+	 * the 6.6.162 crash run as /proc/sys/kernel/watchdog == 0, which could not
+	 * be re-enabled from userspace). That leaves the kernel with no detector
+	 * at all for a runnable-state, interrupts-enabled kernel livelock, which
+	 * is exactly the silent full-core freeze that only the MTK AP watchdog
+	 * recovered from. Diagnostic build: ignore the flag.
+	 */
+	pr_info("crash-capture-v4: ignoring nosoftlockup, softlockup detector stays armed\n");
 	return 1;
 }
 __setup("nosoftlockup", nosoftlockup_setup);

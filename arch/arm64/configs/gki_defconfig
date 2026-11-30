@@ -843,3 +843,50 @@ CONFIG_DEFAULT_FQ=y
 CONFIG_DEFAULT_NET_SCH="fq"
 # Perf: allow default qdisc selection
 CONFIG_NET_SCH_DEFAULT=y
+
+# ---------------------------------------------------------------------------
+# Crash-capture debug build (diagnostics only)
+#
+# Every option below was chosen to be ABI-safe: none of them changes the layout
+# or size of a struct in the frozen GKI type list (verified with
+# scripts/abi-guard.py). LOCKDEP / PROVE_LOCKING / DEBUG_SPINLOCK /
+# DEBUG_MUTEXES / TRACE_IRQFLAGS are deliberately NOT enabled: they grow
+# spinlock_t, struct mutex, struct file and struct task_struct, which would
+# misalign all 274 prebuilt vendor .ko modules that are force-loaded on this ROM.
+#
+# The goal is to turn the silent full-core freeze (only the MTK AP watchdog
+# rebooted the phone, pstore was empty) into a kernel panic that reaches
+# pstore/ramoops, which kernel/panic.c already warm-reboots out of before the
+# vendor AEE/mrdump notifiers can hang (debug-capture v2).
+# ---------------------------------------------------------------------------
+# hung_task: 120s was longer than the freeze-to-watchdog window (~160s)
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=30
+CONFIG_BOOTPARAM_HUNG_TASK_PANIC=y
+# Hard lockup detector (arm64 perf/NMI): the only detector that can fire when a
+# CPU is stuck with interrupts disabled, which is what a silent full-core
+# freeze looks like from the outside.
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
+# RCU stall -> panic (sysctl_panic_on_rcu_stall already defaults to 1 in this
+# tree; shorten the detection window and report per-CPU time)
+CONFIG_RCU_CPU_STALL_TIMEOUT=10
+CONFIG_RCU_CPU_STALL_CPUTIME=y
+# Sleeping/spinning with the wrong state, plus IRQ/preempt count imbalance
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DEBUG_PREEMPT=y
+# List corruption (matters for the SUSFS v2.4.0 dentry/mount refcount bugs)
+CONFIG_DEBUG_LIST=y
+# Double init / double add of timers and work items
+CONFIG_DEBUG_OBJECTS=y
+CONFIG_DEBUG_OBJECTS_TIMERS=y
+CONFIG_DEBUG_OBJECTS_WORK=y
+# ftrace itself (CONFIG_FTRACE=y) is already in the base config and is ABI-safe.
+# CONFIG_FUNCTION_TRACER / CONFIG_FUNCTION_GRAPH_TRACER are deliberately NOT
+# enabled: they grow frozen ABI types.
+#   CONFIG_FUNCTION_TRACER       -> struct perf_event embeds struct ftrace_ops
+#                                   (+216 bytes), struct module +64
+#   CONFIG_FUNCTION_GRAPH_TRACER -> struct task_struct embeds curr_ret_stack /
+#                                   ret_stack / ftrace_timestamp / ...
+#                                   (+64 bytes, the single most dangerous type)
+# Verified with scripts/abi-guard.py.
