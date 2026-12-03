@@ -26,6 +26,5 @@ ksu_uapi.h
 out
 preinit/runner.elf
 
-# generated at build time
 compat/syscall_no.h
 tools/code_generation/syscall_no/syscall_no
