@@ -404,7 +404,41 @@ sysfs 节点。
 - **合并冲突**：`bf641bbe26e9` 的 36 个冲突文件复核正常；MGLRU 与 BBRv3/FQ 硬锁完整保留。
 - **`priority_uid_filter` 缺 RCU 锁**：4 处调用均在 `rcu_read_lock()` 内，已证伪。
 
-### 关于 SuSFS v2.4.0 的静态审计结论（不影响放行，但值得上游修）
+### 已修复：SuSFS v2.4.0 `SUS_TYPE_HLIST` 缺 key 导致 SELinux 上下文被误拒（2026-12-03）
+
+**症状**：任何应用申请权限时权限对话框不出现，整机卡死约 15 秒。
+
+**根因**：v2.4.0 新增「隐藏 SELinux 类型」特性，哈希表条目只存链表节点、不存 `type_value`：
+
+```c
+struct st_susfs_sus_type_hlist {
+	struct hlist_node node;      /* 缺少 type_value */
+};
+```
+
+`hash_for_each_possible*()` 只按桶遍历、不比较 key。`SUS_TYPE_HLIST` 有 1024 个桶，
+BakaSU 开机通过 `ksu_type()` → `add_type()` → `susfs_add_sus_type()` 注册自己的类型后，
+**任何哈希值撞到同一桶的合法类型都会被 `susfs_is_sus_type_rcu()` 误判为可疑**，
+`susfs_string_to_context_struct()` 随即返回 `-EINVAL`。
+
+实测日志：
+
+```
+selinux_android_setcontext: Error setting context for app with uid 10232,
+seinfo platform:privapp:targetSdkVersion=37:partition=system:complete: Invalid arg
+zygote64: JNI FatalError called: ... selinux_android_setcontext
+Runtime aborting...
+```
+
+zygote 立即自杀 → AMS 等 10 秒超时杀进程（`start timeout`）→ 弹窗永不出现。
+PermissionController 每次启动必中（07:22 / 07:24 / 07:26 / 07:53 / 09:18 / 09:30 / 10:04）。
+
+**修复**（提交 `bf06cb0ce5b4`）：结构体加回 `u32 type_value`，添加与查询两处都做精确比较。
+
+**上游同样存在此缺陷**（GitLab 上 v2.4.0 结构体完全一致）；v2.3.0 没有该特性、
+也未接管 `security_context_to_sid`，因此上一版不受影响。
+
+### 关于 SuSFS v2.4.0 其余静态审计结论（不影响放行，但值得上游修）
 
 2026-11-27 的深度审计在 v2.4.0 中查到若干真实缺陷（双 `path_put`、`statfs` 引用计数失衡、
 `sus_path` 去掉 umounted 门控、`inotify_fdinfo` 持 `mark_mutex` 睡眠、`SUS_TYPE_HLIST` 缺
