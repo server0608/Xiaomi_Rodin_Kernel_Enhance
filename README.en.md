@@ -48,7 +48,7 @@ The tuning philosophy is **balancing performance and battery life** — all gain
 - **Kernel Version**: Linux 6.6.144 (Android 15 GKI)
 - **Target Platform**: Xiaomi Rodin / MT6897 (Dimensity 8400 Ultra)
 - **Source Baseline**: Stable baseline `7a6714fea2d9` (ACK merge point `1c39bb5f635a`; kernel tree matches `fc96916230e9`, verified 36h+ stable on hardware)
-- **Root Component**: BakaSU `6a9851e0`, Version Code **35292**, UAPI **6**, paired with SuSFS **`v2.4.0`**; use the official manager from the matching commit.
+- **Root Component**: BakaSU `8b98ae91`, Version Code **35304**, UAPI **6**, paired with SuSFS **`v2.4.0`**; use the official manager from the matching commit.
 - **LTS Freeze (root-caused 2026-12-01)**: AOSP LTS `6.6.162` and later hard-freeze this device 20–40s after Camera launch, ending in an MTK AP watchdog reset. A four-point on-device comparison pins the cause on the **LTS `6.6.144 → 6.6.162/163` change; SuSFS v2.4.0 and BakaSU are both exonerated** (`6.6.144 + SuSFS v2.4.0 + BakaSU 6a9851e0` is verified clean). The main branch therefore stays on **6.6.144**, with the `6.6.162/6.6.163` history preserved on experimental branches; see [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
 - **Network Stack Optimization**: Kernel-level hard-lock for **BBRv3** TCP congestion control and **FQ** packet scheduler, preventing Android userspace overrides and ensuring system-wide activation
 - **Memory Reclaim Protection**: Kernel-level hard-lock for **MGLRU** core reclaim to prevent userspace `init.rc` scripts from disabling it

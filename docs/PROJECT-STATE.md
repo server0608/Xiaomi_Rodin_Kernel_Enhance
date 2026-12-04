@@ -15,11 +15,11 @@
 | AOSP 合并基线 | `android15-6.6-lts` @ `1c39bb5f635a`（本地合并提交 `76219f706bf4`） |
 | 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.163`，但 **6.6.162 及以后在实机上开相机必死机**，因此**冻结在 6.6.144**（结论见 §9.7） |
 | SuSFS | **v2.4.0**（`f98f082`，已实机验证稳定） |
-| BakaSU | **`6a9851e0`**（`v4.2.0-rc3`，Version Code **35292**） |
+| BakaSU | **`8b98ae91`**（`v4.2.0-rc3`，Version Code **35304**） |
 | 稳定回退基线 | `90b552b79c82` 及更早的 `7a6714fea2d9`（内核源码等同稳跑 36h+ 的 `fc96916230e9`） |
 
 主分支 `bsp-rodin-v-oss-bp` 固定为实测稳定的组合：
-**6.6.144 + SuSFS v2.4.0 + BakaSU `6a9851e0`（35292）**。
+**6.6.144 + SuSFS v2.4.0 + BakaSU `8b98ae91`（35304）**。
 
 2026-12-01 已经用实机把死机回归的归因定死：**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更，
 SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/root 组件 + 稳定的内核基线」
@@ -109,8 +109,8 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
 
 | 项 | 值 |
 |---|---|
-| 内核模块 | BakaSU（ReSukiSU 分支），commit `6a9851e0`（`KSU_LOCAL_VERSION = 4592`） |
-| 版本号 | **35292**（`KSU_VERSION = 30000 + 4592 + 700`），UAPI 6 |
+| 内核模块 | BakaSU（ReSukiSU 分支），commit `8b98ae91`（`KSU_LOCAL_VERSION = 4604`） |
+| 版本号 | **35304**（`KSU_VERSION = 30000 + 4604 + 700`），UAPI 6 |
 | SuSFS | **2.4.0**（`f98f082`，**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
