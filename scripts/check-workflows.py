@@ -18,6 +18,12 @@ Usage:
     scripts/check-workflows.py path/to/*.yml
     scripts/check-workflows.py --json
 
+Besides parsing, the three pipeline workflows have structural contracts that a
+refactor can silently break (which is how the daily chain stops): the schedules
+must stay registered, ``sync-resukisu`` must land BakaSU only (never ReSukiSU or
+a foreign SUSFS copy), and every push/build path must keep its
+``scripts/ci-guard.py`` gate. These are enforced per file name below.
+
 Exit status: 0 when every file parses and has at least one job, 1 otherwise,
 2 on a usage or I/O error.
 """
@@ -26,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -34,6 +41,83 @@ try:
 except ImportError:  # pragma: no cover - environment problem, not a workflow bug
     print("error: PyYAML is required (pip install pyyaml)", file=sys.stderr)
     raise SystemExit(2)
+
+
+# Per-workflow contracts of the daily sync -> build -> release pipeline.
+#   schedule : the cron must stay registered (a commented-out schedule is the
+#              way the nightly chain silently dies)
+#   requires : substrings that must be present in the file
+#   forbids  : substrings that must be gone (stale upstreams, foreign syncs)
+#   permissions: YAML permission scopes that must be granted
+CONTRACTS: dict[str, dict] = {
+    "sync-resukisu.yml": {
+        "schedule": True,
+        "requires": (
+            "Baka-SU/BakaSU.git",
+            "scripts/ci-guard.py --pre-build",
+        ),
+        "forbids": (
+            "ReSukiSU/ReSukiSU.git",
+            "omajili-manbu/susfs4ksu",
+        ),
+        "permissions": {"contents": "write", "issues": "write"},
+    },
+    "sync-android15-6.6-lts.yml": {
+        "schedule": True,
+        "requires": ("scripts/ci-guard.py --pre-build",),
+        "forbids": (),
+        "permissions": {"contents": "write", "issues": "write"},
+    },
+    "build-kernel.yml": {
+        "schedule": True,
+        "requires": (
+            "scripts/ci-guard.py --pre-build",
+            "scripts/ci-guard.py --post-build",
+            "dwarves",
+            "[ci-guard] build-kernel failed",
+        ),
+        "forbids": (),
+        "permissions": {"contents": "write", "actions": "read", "issues": "write"},
+    },
+}
+
+
+def contract_problems(
+    name: str, text: str, triggers: dict | list | str | None, data: dict
+) -> list[str]:
+    """Return the pipeline contract violations for one workflow file."""
+    contract = CONTRACTS.get(name)
+    if not contract:
+        return []
+
+    problems: list[str] = []
+    if contract.get("schedule"):
+        # A commented-out `# schedule:` must not count: it is exactly how the
+        # nightly chain was silently disabled before.
+        has_schedule = (
+            isinstance(triggers, dict) and "schedule" in triggers
+        ) or re.search(r"^  schedule:\s*$", text, re.MULTILINE) is not None
+        if not has_schedule:
+            problems.append(
+                "schedule is not registered (commented out?) - "
+                "the daily pipeline would never run"
+            )
+
+    for needle in contract.get("requires", ()):
+        if needle not in text:
+            problems.append(f"missing required contract fragment: {needle!r}")
+
+    for needle in contract.get("forbids", ()):
+        if needle in text:
+            problems.append(f"stale/forbidden contract fragment: {needle!r}")
+
+    granted = data.get("permissions") if isinstance(data, dict) else None
+    for scope, level in contract.get("permissions", {}).items():
+        actual = granted.get(scope) if isinstance(granted, dict) else None
+        if actual != level:
+            problems.append(f"permissions.{scope} must be {level!r} (got {actual!r})")
+
+    return problems
 
 
 def check(path: Path) -> dict:
@@ -67,6 +151,10 @@ def check(path: Path) -> dict:
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return {"file": str(path), "ok": False, "error": "no jobs defined"}
+
+    problems = contract_problems(path.name, text, triggers, data)
+    if problems:
+        return {"file": str(path), "ok": False, "error": " | ".join(problems)}
 
     return {
         "file": str(path),
@@ -122,12 +210,16 @@ def main() -> int:
 
     print()
     if failed:
-        print(f"{len(failed)} of {len(results)} workflow file(s) do not parse.")
-        print("GitHub will not run them, and the workflow_run chain that drives")
-        print("the daily build and release will stall. Fix before pushing.")
+        print(f"{len(failed)} of {len(results)} workflow file(s) failed.")
+        print("A file that does not parse is never run by GitHub (red run with zero")
+        print("jobs); a broken contract stops the daily sync -> build -> release")
+        print("chain or drops the ci-guard gate. Fix before pushing.")
         return 1
 
-    print(f"All {len(results)} workflow file(s) parse and define at least one job.")
+    print(
+        f"All {len(results)} workflow file(s) parse, define at least one job "
+        "and honour their pipeline contracts."
+    )
     return 0
 
 

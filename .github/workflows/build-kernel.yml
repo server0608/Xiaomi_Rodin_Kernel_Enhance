@@ -4,16 +4,24 @@ name: build-kernel
 #   clang-r596125 -> gki_defconfig -> Image + Image.lz4 (LZ4 legacy)
 #   -> AnyKernel3 可刷包（内核 blob 命名为 Image，内容为 lz4 legacy 格式，
 #      设备启动时只认名为 Image 的 blob）
-#   + 与内核树 drivers/kernelsu 落地版本一致的 ReSukiSU 管理器
-#     （取 ReSukiSU/ReSukiSU main 分支 Build Manager CI 产物：release + spoofed）
+#   + 与内核树 drivers/kernelsu 落地版本一致的 BakaSU 管理器
+#     （取 Baka-SU/BakaSU main 分支 Build Manager CI 产物：release + spoofed）
 #
 # 触发方式（均会走一遍 gate 去重）：
 #   - workflow_dispatch：手动触发（可勾选 force 强制重建）
 #   - workflow_run：sync-android15-6.6-lts / sync-resukisu 成功后的链式触发
-#   - schedule：已临时暂停（6.6.162 + SUSFS v2.4.0 回归期间主分支固定在稳定 6.6.144，
-#     避免夜间自动构建或误发包；详见 docs/PROJECT-STATE.md §9.7 与 exp/6.6.162-susfs24）
+#   - schedule：每日 19:19 UTC（03:19 UTC+8）兜底一次，防止两个同步工作流失败时
+#     当天没有构建
 # gate 会读取最新 Release body 中的 `rodin-build-sha` 标记：若分支 tip 已经
 # 构建并发布过，则跳过本次编译（全量 ThinLTO 约 35-45 分钟，避免重复出包）。
+# 若 tip 只是在已发布提交之后追加了 docs/CI 改动（git diff 只碰非内核路径），
+# gate 同样跳过：这些改动不会改变 Image 的任何字节。
+#
+# 两道硬闸（失败即中断，绝不发包）：
+#   - 编译前 `scripts/ci-guard.py --pre-build`：关键 Rodin 补丁 + gki_defconfig 不变量
+#   - `make Image Image.lz4` 之后 `scripts/ci-guard.py --post-build .`：实际 .config、
+#     Image/Image.lz4 魔数、vmlinux 中的 mkp 跳过字符串、冻结 GKI ABI（abi-guard --use-stg）
+# 任一闸门失败都会开/更新 `[ci-guard] build-kernel failed` issue，并阻止 Release 发布。
 
 on:
   workflow_dispatch:
@@ -22,10 +30,9 @@ on:
         description: "Force a build even if this branch tip was already built and released"
         type: boolean
         default: false
-  # Paused 2026-11-27 while bsp-rodin-v-oss-bp is pinned on stable 6.6.144
-  # (6.6.162/6.6.163 + SUSFS v2.4.0 quarantined in exp/6.6.162-susfs24).
-  # schedule:
-  #   - cron: '19 19 * * *'   # daily 03:19 UTC+8, runs after sync workflows
+  # 每日 03:19 UTC+8，排在两个同步工作流（02:37 / 02:53）之后兜底一次。
+  schedule:
+    - cron: '19 19 * * *'
   workflow_run:
     workflows: ["sync-android15-6.6-lts", "sync-resukisu"]
     types:
@@ -34,6 +41,7 @@ on:
 permissions:
   contents: write
   actions: read
+  issues: write
 
 # Never let two builds race for the same branch; a queued run re-checks the gate
 # and usually skips immediately.
@@ -102,10 +110,44 @@ jobs:
           if [ -n "$LAST_SHA" ] && [ "$LAST_SHA" = "$TIP_SHA" ]; then
             echo "should_build=false" >> "$GITHUB_OUTPUT"
             echo "tip $TIP_SHA is already released as $LAST_TAG - no build needed"
-          else
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "tip $TIP_SHA differs from last released commit ${LAST_SHA:-<none>} - building"
+            exit 0
           fi
+
+          # Docs/CI-only commits after the last release do not change a single
+          # byte of the kernel image, so rebuilding would waste ~45 minutes and
+          # publish an identical Image under a new tag. Ask the compare API
+          # (works with fetch-depth: 1) whether everything since the released
+          # commit is non-kernel. force=true above still forces a rebuild.
+          if [ -n "$LAST_SHA" ]; then
+            # Only the tooling/docs paths are non-kernel. scripts/ is part of the
+            # kernel build system, so just the guard scripts themselves count as
+            # non-kernel here - a scripts/Makefile.* change still forces a build.
+            NON_KERNEL_RE='^(docs/|\.github/|\.local/|README[^/]*$|AGENTS\.md$|BUILD-GUIDE\.md$|MERGE-GUIDE\.md$|LICENSE$|scripts/(ci-guard|abi-guard|check-workflows|kmi-crc-check)\.py$)'
+            COMPARE=$(gh api "repos/$GITHUB_REPOSITORY/compare/$LAST_SHA...$TIP_SHA" \
+                        --jq '.status, (.files[].filename)' 2>/dev/null || true)
+            if [ -n "$COMPARE" ]; then
+              STATUS=$(printf '%s\n' "$COMPARE" | head -n1)
+              FILES=$(printf '%s\n' "$COMPARE" | tail -n +2)
+              if [ "$STATUS" = "ahead" ] && [ -n "$FILES" ] \
+                 && ! printf '%s\n' "$FILES" | grep -qvE "$NON_KERNEL_RE"; then
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "tip $TIP_SHA only adds non-kernel changes on top of $LAST_SHA - no build needed"
+                printf '%s\n' "$FILES" | sed 's|^|  docs/ci-only: |'
+                exit 0
+              fi
+              if [ "$STATUS" = "ahead" ]; then
+                echo "kernel-affecting changes since $LAST_SHA:"
+                printf '%s\n' "$FILES" | grep -vE "$NON_KERNEL_RE" | head -20 || true
+              else
+                echo "compare status is '$STATUS' (not a fast-forward) - building"
+              fi
+            else
+              echo "::warning::compare $LAST_SHA...$TIP_SHA unavailable - falling back to a full build"
+            fi
+          fi
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "tip $TIP_SHA differs from last released commit ${LAST_SHA:-<none>} - building"
 
   build:
     needs: gate
@@ -122,6 +164,15 @@ jobs:
       - name: Record built commit
         id: built
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Hard gate before the 45-minute compile: a tree missing a critical Rodin
+      # patch, or one whose gki_defconfig picked up a debug/lockdep option, must
+      # never be compiled, let alone packaged into a Release.
+      - name: CI guard (scripts/ci-guard.py --pre-build)
+        run: |
+          # check-workflows.py needs PyYAML; the runner usually has it.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          python3 scripts/ci-guard.py --pre-build
 
       - name: Validate BakaSU/SUSFS helper interface
         run: |
@@ -200,6 +251,13 @@ jobs:
           KERNEL_RELEASE=$(cat include/config/kernel.release)
           echo "KERNEL_RELEASE=$KERNEL_RELEASE" >> "$GITHUB_ENV"
 
+      # Hard gate after the compile and before anything is packaged, uploaded or
+      # published: the *generated* .config (Kconfig can pull a forbidden option
+      # back in transitively), both image magics, the mkp skip strings inside
+      # vmlinux, and the frozen GKI ABI against the real vmlinux.
+      - name: CI guard (scripts/ci-guard.py --post-build .)
+        run: python3 scripts/ci-guard.py --post-build .
+
       - name: Prepare AnyKernel3 flashable tree
         run: |
           set -euo pipefail
@@ -207,15 +265,15 @@ jobs:
           rm -rf AnyKernel3/.git
           # 设备启动只认名为 Image 的 blob；内容为 lz4 legacy 压缩的内核
           cp arch/arm64/boot/Image.lz4 AnyKernel3/Image
-          sed -i "s|^kernel.string=.*|kernel.string=Rodin ${KERNEL_RELEASE} (ReSukiSU)|" AnyKernel3/anykernel.sh
+          sed -i "s|^kernel.string=.*|kernel.string=Rodin ${KERNEL_RELEASE} (BakaSU)|" AnyKernel3/anykernel.sh
           # 不再打包外层 zip：artifact 下载下来本身就是可刷的 AK3 zip
 
-      - name: Fetch matching ReSukiSU manager APKs
+      - name: Fetch matching BakaSU manager APKs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # sync-resukisu 落地时固定在 drivers/kernelsu/Kbuild 里的 ReSukiSU commit
+          # sync-resukisu 落地时固定在 drivers/kernelsu/Kbuild 里的 BakaSU commit
           RSU_SHA=$(grep -E '^KSU_COMMIT_SHA[[:space:]]*:= *[0-9a-f]{8}[[:space:]]*$' drivers/kernelsu/Kbuild | head -n1 | awk '{print $3}')
           RSU_COUNT=$(awk '$1 == "KSU_LOCAL_VERSION" && $2 == ":=" && $3 ~ /^[0-9]+$/ {print $3}' drivers/kernelsu/Kbuild)
           [ -n "$RSU_SHA" ] && [ -n "$RSU_COUNT" ] || { echo "::error::missing pinned BakaSU version"; exit 1; }
@@ -284,14 +342,14 @@ jobs:
           path: AnyKernel3/**
           if-no-files-found: error
 
-      - name: Upload ReSukiSU manager APK (release, arm64-v8a)
+      - name: Upload BakaSU manager APK (release, arm64-v8a)
         uses: actions/upload-artifact@v4
         with:
           name: rodin-${{ env.KERNEL_RELEASE }}-manager
           path: manager/*.apk
           if-no-files-found: error
 
-      - name: Upload ReSukiSU manager APK (spoofed, arm64-v8a)
+      - name: Upload BakaSU manager APK (spoofed, arm64-v8a)
         if: env.HAS_SPOOFED_MANAGER == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -364,7 +422,7 @@ jobs:
             | 文件名 (File) | 说明与刷入方式 (Description & Instructions) |
             |---|---|
             | **`${{ env.AK3_ZIP }}`** | **【内核刷机包】AnyKernel3 Flashable Zip**<br>• **中文**：直接在 KernelSU / APatch / TWRP 中刷入，**无需解压**！内核已内置 LZ4 Legacy（魔数 `02214c18`）压缩验证，刷完直接重启设备即可生效。<br>• **English**: Flash directly via KernelSU / APatch / TWRP **without unpacking**. Pre-built with verified LZ4 Legacy compression. Reboot after flashing. |
-            | **`*release.apk` (不带 spoofed)** | **【官方管理器·标准版】ReSukiSU Manager (Standard)**<br>• **中文**：标准版 Root 管理器 APP，适合日常使用。<br>• **English**: Official standard Root manager application. |
+            | **`*release.apk` (不带 spoofed)** | **【官方管理器·标准版】BakaSU Manager (Standard)**<br>• **中文**：标准版 Root 管理器 APP，适合日常使用。<br>• **English**: Official standard Root manager application. |
             | **`*spoofed-release.apk`（如有 / if available）** | **【管理器·伪装版】BakaSU Manager (Spoofed)**<br>上游提供时才附带，不承诺绕过应用检测。Included only when provided by the same upstream CI run; detection bypass is not guaranteed. |
 
             > 💡 **安装提示 (Note)**：管理器与内核内置驱动版本严格对应。标准版与伪装版**二选一安装即可**，请勿同时安装两个管理器。<br>
@@ -377,4 +435,54 @@ jobs:
             - **内核版本 (Kernel Release)**: `${{ env.KERNEL_RELEASE }}`
             - **编译基线提交 (Commit)**: `${{ steps.built.outputs.sha }}` (分支 `${{ env.KERNEL_BRANCH }}`)
             - **触发来源 (Trigger)**: `${{ github.event_name }}`
-            - **管理器来源 (Manager Source)**: [上游 ReSukiSU 官方构建任务 (Upstream CI Run)](${{ env.RSU_RUN_URL }})
+            - **管理器来源 (Manager Source)**: [上游 BakaSU 官方构建任务 (Upstream CI Run)](${{ env.RSU_RUN_URL }})
+
+      # Alert on any failed build: a red run must be visible without reading the
+      # Actions log, because the same failure would otherwise repeat every night.
+      # One issue only - later failures comment on it instead of spamming.
+      - name: Open or update [ci-guard] alert issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_SHA: ${{ steps.built.outputs.sha }}
+          STEPS_JSON: ${{ toJson(steps) }}
+        run: |
+          set -euo pipefail
+          SHA="${BUILT_SHA:-}"
+          if [ -z "$SHA" ]; then
+            SHA=$(git rev-parse HEAD 2>/dev/null || echo "<unknown commit>")
+          fi
+          FAILED_STEP=$(printf '%s' "$STEPS_JSON" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print(', '.join(k for k,v in d.items() if v.get('outcome') in ('failure','cancelled')) or 'unknown')" \
+            2>/dev/null || echo "unknown")
+          {
+            echo "The \`build\` job of **build-kernel** failed on \`${{ github.ref_name }}\`."
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`$SHA\` |"
+            echo "| Failed step | \`$FAILED_STEP\` |"
+            echo "| Trigger | \`${{ github.event_name }}\` |"
+            echo "| Run log | [actions/runs/${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) |"
+            echo ""
+            echo "**Release publication was blocked**: packaging, artifact upload and the"
+            echo "GitHub Release step run only after \`scripts/ci-guard.py --post-build\`"
+            echo "passes, so no unverified Image was published from this run."
+            echo ""
+            echo "Check the failed step above. If it was a ci-guard check, fix the tree"
+            echo "(critical Rodin patch, gki_defconfig invariant, Image magic, mkp strings"
+            echo "in vmlinux, or a frozen-GKI-ABI size change) before re-running."
+          } > /tmp/issue-body.md
+          cat /tmp/issue-body.md >> "$GITHUB_STEP_SUMMARY"
+          HAS_ISSUES=$(gh api "repos/${{ github.repository }}" --jq '.has_issues' 2>/dev/null || echo "false")
+          if [ "$HAS_ISSUES" != "true" ]; then
+            echo "::warning::Repository issues are disabled (has_issues=$HAS_ISSUES); failure details recorded in step summary."
+            exit 0
+          fi
+          EXISTING=$(gh issue list --state open --search "ci-guard build-kernel failed in:title" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            echo "Issue #$EXISTING already open - commenting instead of duplicating."
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md || true
+            exit 0
+          fi
+          gh issue create --title "[ci-guard] build-kernel failed" --body-file /tmp/issue-body.md

@@ -2,17 +2,15 @@ name: sync-android15-6.6-lts
 
 # Merge AOSP android15-6.6-lts into bsp-rodin-v-oss-bp.
 # Rules:
-#   - clean merge   -> push the merge commit directly to the branch
+#   - clean merge   -> verify with scripts/ci-guard.py, then push the merge commit
 #   - any conflict  -> abort the merge, push nothing, open/update a tracking issue
+#   - ci-guard fail -> abort the merge, push nothing, open/update a tracking issue
 # NOTE: this workflow does not compile anything. On success build-kernel.yml is
 # triggered via workflow_run, compiles the merged tree and publishes a Release.
 
 on:
-  # Paused 2026-11-27: 6.6.162+ hard-lockup regression under investigation in
-  # exp/6.6.162-susfs24 (see docs/PROJECT-STATE.md §9.7). Keep bsp-rodin-v-oss-bp
-  # pinned on verified stable 6.6.144; manual workflow_dispatch still works.
-  # schedule:
-  #   - cron: '37 18 * * *'   # daily 02:37 UTC+8
+  schedule:
+    - cron: '37 18 * * *'   # daily 02:37 UTC+8, before sync-resukisu (02:53)
   workflow_dispatch:
 
 permissions:
@@ -29,6 +27,7 @@ env:
   AOSP_REPO: https://android.googlesource.com/kernel/common
   LTS_BRANCH: android15-6.6-lts
   ISSUE_TITLE: "[auto-sync] android15-6.6-lts merge conflict - manual resolution needed"
+  GUARD_ISSUE_TITLE: "[auto-sync] android15-6.6-lts merge blocked by ci-guard - manual resolution needed"
 
 jobs:
   merge-lts:
@@ -67,7 +66,7 @@ jobs:
           fi
           {
             echo "### android15-6.6-lts sync"
-            echo "- upstream tip: `git rev-parse "$LTS"`"
+            echo "- upstream tip: \`$(git rev-parse "$LTS")\`"
             echo "- new upstream commits: $COUNT"
             echo "- local-only commits kept as ours: $OURS"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -92,36 +91,91 @@ jobs:
             cat /tmp/merge.log
             exit 1
           fi
-          UP_SHA=$(git rev-parse --short=12 "$LTS")
+          echo "up_sha=$(git rev-parse --short=12 "$LTS")" >> "$GITHUB_OUTPUT"
+          echo "merge staged (not committed): $(git diff --cached --stat | tail -n1)"
+
+      # Hard gate: the merged tree must still carry every critical Rodin patch,
+      # the gki_defconfig invariants and a parsed workflow set. Without this the
+      # nightly merge pushes a broken tree and build-kernel publishes it.
+      - name: CI guard (scripts/ci-guard.py --pre-build)
+        id: guard
+        if: steps.delta.outputs.up_to_date != 'true'
+        run: |
+          set -euo pipefail
+          # check-workflows.py needs PyYAML; the runner usually has it.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          if ! python3 scripts/ci-guard.py --pre-build; then
+            git merge --abort || true
+            echo "::error::ci-guard rejected the merged tree - merge aborted, nothing pushed"
+            exit 1
+          fi
+          echo "merged tree passes ci-guard"
+
+      - name: Commit and push merge
+        id: commit
+        if: steps.delta.outputs.up_to_date != 'true'
+        run: |
+          set -euo pipefail
+          UP_SHA=$(git rev-parse --short=12 "refs/remotes/aosp/$LTS_BRANCH")
           git commit -m "Merge $LTS_BRANCH ($UP_SHA) into $KERNEL_BRANCH"
           git push origin "HEAD:$KERNEL_BRANCH"
           {
             echo "### Result"
             echo "- merged $LTS_BRANCH @ \`$UP_SHA\` and pushed to \`$KERNEL_BRANCH\`"
+            echo "- ci-guard pre-build passed before the push"
             echo "- build-kernel.yml picks this up automatically (workflow_run) and publishes the Release"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: File tracking issue on conflict
-        if: failure() && steps.merge.outputs.has_conflict == 'true'
+      - name: File tracking issue on failure
+        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          {
-            echo "Automatic merge of \`$LTS_BRANCH\` (\`${{ steps.delta.outputs.upstream_sha }}\`) into \`$KERNEL_BRANCH\` hit conflicts."
-            echo "The merge was **aborted** and nothing was pushed. Resolve the conflicts manually"
-            echo "(follow the MERGE-GUIDE.md methodology), then re-run this workflow."
-            echo ""
-            echo "### Conflicting files"
-            echo '```'
-            head -200 /tmp/conflict-files.txt
-            echo '```'
-            echo "Total: $(wc -l < /tmp/conflict-files.txt) files."
-            echo ""
-            echo "[Run log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
-          } > /tmp/issue-body.md
-          EXISTING=$(gh issue list --state open --search "auto-sync android15-6.6-lts conflict in:title" --json number --jq '.[0].number' || true)
-          if [ -n "$EXISTING" ]; then
-            echo "Issue #$EXISTING already tracks this conflict - not duplicating."
+          set -euo pipefail
+          if [ "${{ steps.merge.outputs.has_conflict }}" = "true" ] && [ -f /tmp/conflict-files.txt ]; then
+            {
+              echo "Automatic merge of \`$LTS_BRANCH\` (\`${{ steps.delta.outputs.upstream_sha }}\`) into \`$KERNEL_BRANCH\` hit conflicts."
+              echo "The merge was **aborted** and nothing was pushed. Resolve the conflicts manually"
+              echo "(follow the MERGE-GUIDE.md methodology), then re-run this workflow."
+              echo ""
+              echo "### Conflicting files"
+              echo '```'
+              head -200 /tmp/conflict-files.txt
+              echo '```'
+              echo "Total: $(wc -l < /tmp/conflict-files.txt) files."
+            } > /tmp/issue-body.md
+            TITLE="$ISSUE_TITLE"
+            SEARCH="auto-sync android15-6.6-lts conflict in:title"
+          else
+            {
+              echo "The [sync-android15-6.6-lts run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) failed."
+              echo "**Nothing was committed or pushed.**"
+              echo ""
+              if [ "${{ steps.guard.outcome }}" = "failure" ]; then
+                echo "The merged \`$LTS_BRANCH\` (\`${{ steps.delta.outputs.upstream_sha }}\`) tree was rejected by"
+                echo "\`scripts/ci-guard.py --pre-build\`: the merge is aborted, so upstream did not silently"
+                echo "drop a critical Rodin patch (mkp/zram/zsmalloc skip, SUSFS type_value,"
+                echo "-DKSU_NO_PREINIT), change gki_defconfig or break the workflow files."
+                echo "Check the red ci-guard step, port the patch onto the new upstream base, then re-run."
+              else
+                echo "A step other than the merge/guard failed (checkout, AOSP fetch or push)."
+              fi
+            } > /tmp/issue-body.md
+            TITLE="$GUARD_ISSUE_TITLE"
+            SEARCH="android15-6.6-lts merge blocked by ci-guard in:title"
+          fi
+          echo ""
+          echo "[Run log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> /tmp/issue-body.md
+          cat /tmp/issue-body.md >> "$GITHUB_STEP_SUMMARY"
+          HAS_ISSUES=$(gh api "repos/${{ github.repository }}" --jq '.has_issues' 2>/dev/null || echo "false")
+          if [ "$HAS_ISSUES" != "true" ]; then
+            echo "::warning::Repository issues are disabled (has_issues=$HAS_ISSUES); details recorded in step summary."
             exit 0
           fi
-          gh issue create --title "$ISSUE_TITLE" --body-file /tmp/issue-body.md
+          EXISTING=$(gh issue list --state open --search "$SEARCH" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            echo "Issue #$EXISTING already tracks this failure - adding a comment."
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md || true
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body-file /tmp/issue-body.md

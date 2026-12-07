@@ -1,20 +1,20 @@
 name: sync-resukisu
 
-# Land ReSukiSU/ReSukiSU (upstream, read-only clone) into the kernel tree as
-# drivers/kernelsu, keeping the kernel-side SUSFS files in sync.
+# Land Baka-SU/BakaSU (upstream, read-only clone) into the kernel tree as
+# drivers/kernelsu, keeping the kernel-side SUSFS v2.4.0 files untouched.
 # Rules:
-#   - any conflict or structural surprise -> abort, push nothing, open/update an issue
+#   - BakaSU is the ONLY source for drivers/kernelsu: rsync kernel/ and copy
+#     uapi/. The kernel-side SUSFS set (fs/susfs.c, include/linux/susfs{,_def}.h)
+#     is owned by this tree and must never be overwritten from another repo.
+#   - any conflict, structural surprise or failed ci-guard -> abort, push
+#     nothing, open/update an issue
 #   - version pinning per BUILD-GUIDE.md: KSU_VERSION = 30000 + rev-list-count + 700
 # NOTE: this workflow does NOT build-test the landed tree; the build-kernel
 # workflow (chained via workflow_run) does the real compile.
 
 on:
-  # Paused 2026-12-01. The tree now carries SUSFS v2.4.0 + BakaSU 6a9851e0 on
-  # the hardware-verified stable 6.6.144 LTS base; the daily LTS sync stays off
-  # because 6.6.162+ is what causes the Camera hard freeze, and BakaSU is bumped
-  # deliberately, not automatically. Manual workflow_dispatch only.
-  # schedule:
-  #   - cron: '53 18 * * *'   # daily 02:53 UTC+8
+  schedule:
+    - cron: '53 18 * * *'   # daily 02:53 UTC+8, after sync-android15-6.6-lts
   workflow_dispatch:
 
 permissions:
@@ -28,16 +28,12 @@ concurrency:
 
 env:
   KERNEL_BRANCH: bsp-rodin-v-oss-bp
-  # ReSukiSU is cloned read-only from upstream: no fork mirror and therefore no
-  # GH_PAT is needed. The landed commit sha/count come straight from upstream, so
-  # the manager APKs fetched by build-kernel (same sha) always match.
-  RSU_UPSTREAM_URL: https://github.com/ReSukiSU/ReSukiSU.git
-  RSU_BRANCH: main
-  # SUSFS-side patches/bootstrap only (read-only). Override these two vars if you
-  # prefer another fork/branch.
-  SUSFS_REPO_URL: https://github.com/omajili-manbu/susfs4ksu.git
-  SUSFS_BRANCH: gki-android15-6.6-mod
-  ISSUE_TITLE: "[auto-sync] ReSukiSU sync failed - manual attention needed"
+  # BakaSU is cloned read-only from upstream: no fork mirror and therefore no
+  # GH_PAT is needed. The landed commit sha/count come straight from upstream,
+  # so the manager APKs fetched by build-kernel (same sha) always match.
+  BAKASU_UPSTREAM_URL: https://github.com/Baka-SU/BakaSU.git
+  BAKASU_BRANCH: main
+  ISSUE_TITLE: "[auto-sync] BakaSU sync failed - manual attention needed"
 
 jobs:
   sync:
@@ -54,126 +50,81 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Clone ReSukiSU upstream
-        id: rsu_sync
+      - name: Clone BakaSU upstream
+        id: bakasu
         run: |
           set -euo pipefail
-          git clone --branch "$RSU_BRANCH" "$RSU_UPSTREAM_URL" "$RUNNER_TEMP/rsu"
-          cd "$RUNNER_TEMP/rsu"
-          RSU_SHA=$(git rev-parse --short=8 HEAD)
+          git clone --branch "$BAKASU_BRANCH" "$BAKASU_UPSTREAM_URL" "$RUNNER_TEMP/bakasu"
+          cd "$RUNNER_TEMP/bakasu"
+          BAKASU_SHA=$(git rev-parse --short=8 HEAD)
           # Version pinning per BUILD-GUIDE.md: KSU_VERSION = 30000 + rev-list-count + 700,
           # so the count must come from the same history the module is landed from.
-          RSU_COUNT=$(git rev-list --count HEAD)
-          RSU_TAG=$(git describe --abbrev=0 --tags 2>/dev/null || echo v4.1.0)
+          BAKASU_COUNT=$(git rev-list --count HEAD)
+          BAKASU_TAG=$(git describe --abbrev=0 --tags 2>/dev/null || echo v4.1.0)
           {
-            echo "rsu_sha=$RSU_SHA"
-            echo "rsu_count=$RSU_COUNT"
-            echo "rsu_tag=$RSU_TAG"
-            echo "rsu_branch=$RSU_BRANCH"
+            echo "bakasu_sha=$BAKASU_SHA"
+            echo "bakasu_count=$BAKASU_COUNT"
+            echo "bakasu_tag=$BAKASU_TAG"
+            echo "bakasu_branch=$BAKASU_BRANCH"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### ReSukiSU upstream"
-            echo "- commit: \`$RSU_SHA\` ($RSU_BRANCH, tag $RSU_TAG)"
-            echo "- version inputs: rev-list count $RSU_COUNT"
+            echo "### BakaSU upstream"
+            echo "- commit: \`$BAKASU_SHA\` ($BAKASU_BRANCH, tag $BAKASU_TAG)"
+            echo "- version inputs: rev-list count $BAKASU_COUNT"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Land ReSukiSU module + refresh SUSFS files
+      - name: Land BakaSU module (kernel/ + uapi/)
         id: landing
         run: |
           set -euo pipefail
-          RSU="$RUNNER_TEMP/rsu"
+          BAKASU="$RUNNER_TEMP/bakasu"
 
-          # 1) Mirror ReSukiSU kernel/ into drivers/kernelsu (deletes stale files,
+          # 1) Mirror BakaSU kernel/ into drivers/kernelsu (deletes stale files,
           #    exactly like the manual rsync landing in BUILD-GUIDE.md).
-          rsync -a --delete "$RSU/kernel/" drivers/kernelsu/
+          rsync -a --delete "$BAKASU/kernel/" drivers/kernelsu/
 
           # 2) Rebuild the real uapi/ directory: the repo's kernel/include/uapi
           #    symlink does not resolve once copied into the kernel tree.
           rm -rf drivers/kernelsu/uapi
           mkdir -p drivers/kernelsu/uapi
-          cp "$RSU"/uapi/*.h drivers/kernelsu/uapi/
+          cp "$BAKASU"/uapi/*.h drivers/kernelsu/uapi/
 
-          # 3) SUSFS kernel-side files: the tree carries a matched SUSFS v2.4.0
-          #    set (fs/susfs.c + include/linux/susfs{,_def}.h) backing the
-          #    already-applied kernel-side hooks (fs/statfs.c, fs/proc/fd.c,
-          #    security/selinux/*, ...). Never overwrite SUSFS files that are
-          #    already present; the -mod repo is only used for bootstrap and
-          #    custom 55/56 patch tracking.
-          git clone --depth 1 -b "$SUSFS_BRANCH" "$SUSFS_REPO_URL" "$RUNNER_TEMP/susfs"
-          SUSFS_SHA=$(git -C "$RUNNER_TEMP/susfs" rev-parse --short=8 HEAD)
-          echo "susfs_sha=$SUSFS_SHA" >> "$GITHUB_OUTPUT"
-          KP="$RUNNER_TEMP/susfs/kernel_patches"
-          if [ ! -f fs/susfs.c ] || [ ! -f include/linux/susfs.h ] || [ ! -f include/linux/susfs_def.h ]; then
-            echo "SUSFS files missing -> bootstrap from $SUSFS_REPO_URL@$SUSFS_BRANCH"
-            cp -f "$KP/include/linux/susfs.h"     include/linux/susfs.h
-            cp -f "$KP/fs/susfs.c"                fs/susfs.c
-            cp -f "$KP/include/linux/susfs_def.h" include/linux/susfs_def.h
-            BOOTSTRAPPED=1
-          else
-            echo "SUSFS kernel-side files present -> left untouched"
-          fi
+          # 3) Kernel-side SUSFS files stay exactly as they are in this tree.
+          #    They are NOT synced from anywhere: fs/susfs.c + include/linux/
+          #    susfs{,_def}.h carry the v2.4.0 set that backs the already-applied
+          #    kernel hooks (fs/statfs.c, fs/proc/fd.c, security/selinux/*, ...)
+          #    plus the SUS_TYPE_HLIST type_value fix. Bootstrap only when a file
+          #    is missing entirely, and then from nothing but this tree's own git
+          #    history - a foreign copy is a structural surprise, so abort.
+          for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
+            [ -f "$f" ] || {
+              echo "::error::$f is missing - refusing to bootstrap SUSFS from a foreign repo; aborting"
+              exit 1
+            }
+          done
+          echo "SUSFS kernel-side files present -> left untouched"
 
-          # 3b) Consistency gate: kernel-side SUSFS v2.4.0 call sites and
-          #     BakaSU hooks must be backed by fs/susfs.c. Abort on mismatch.
+          # 3b) Consistency gate: kernel-side SUSFS v2.4.0 call sites and BakaSU
+          #     hooks must be backed by fs/susfs.c. Abort on mismatch.
           for sym in susfs_add_sus_type susfs_add_sus_avd_allowed_by_type susfs_open_redirect_spoof_do_sys_openat susfs_open_redirect_spoof_show_map_vma_srcu; do
             grep -q "$sym" fs/susfs.c || {
-              echo "::error::fs/susfs.c does not define $sym - SUSFS kernel-side/version mismatch, aborting"
+              echo "::error::fs/susfs.c does not define $sym - BakaSU/SUSFS kernel-side mismatch, aborting"
               exit 1
             }
           done
 
-          # Net-effect markers per owner patch: distinctive strings that only
-          # exist in the tree once the patch's changes are in. The tree evolves
-          # directly (run 34718663544: 56's reverse-apply failed although its
-          # changes were present), so markers - not byte-matching - decide.
-          patch_effects_present() {
-            case "$1" in
-              55_selinux_hook_hide_susfs_artifacts.patch)
-                grep -q 'susfs_is_avc_log_spoofing_enabled' fs/proc/array.c &&
-                grep -q 'susfs_is_avc_log_spoofing_enabled' security/selinux/avc.c ;;
-              56_selinuxfs_hide_sensitive_av.patch)
-                grep -q 'susfs_is_avc_log_spoofing_enabled' security/selinux/selinuxfs.c &&
-                grep -q 'fsck_untrusted' security/selinux/selinuxfs.c ;;
-              *) return 1 ;;
-            esac
+          # 4) Disable preinit runner to prevent PID 1 replacement bootloop/hang
+          #    on HyperOS/Dimensity. The rsync above restores upstream's copy, so
+          #    the macro must be re-forced on every sync.
+          [ -f drivers/kernelsu/tools/code_generation/code_generation.mk ] || {
+            echo "::error::drivers/kernelsu/tools/code_generation/code_generation.mk is missing - upstream layout changed"
+            exit 1
           }
+          sed -i '/preinit_runner.mk/d' drivers/kernelsu/tools/code_generation/code_generation.mk
+          grep -q -- '-DKSU_NO_PREINIT' drivers/kernelsu/tools/code_generation/code_generation.mk \
+            || echo "ccflags-y += -DKSU_NO_PREINIT" >> drivers/kernelsu/tools/code_generation/code_generation.mk
 
-          # 4) Kernel-side SUSFS patches. Steady state manages only the owner's
-          #    55/56 custom patches. The kernel tree is the source of truth and
-          #    evolves directly (e.g. 56 was applied on 2026-08-24 and the tree
-          #    has moved beyond the exported patch), so a byte-exact reverse
-          #    check is wrong: instead use a tri-state - forward-appliable
-          #    (apply), net-effect markers present in the tree (skip), and
-          #    anything else aborts per the owner rule (conflict/structural
-          #    surprise -> abort, push nothing, open an issue).
-          #    The upstream-style 50 patch belongs to the bootstrap path only.
-          APPLIED=0
-          PATCHES=(55_selinux_hook_hide_susfs_artifacts.patch \
-                   56_selinuxfs_hide_sensitive_av.patch)
-          if [ "${BOOTSTRAPPED:-0}" = "1" ]; then
-            PATCHES=(50_add_susfs_in_gki-android15-6.6.patch "${PATCHES[@]}")
-          fi
-          for p in "${PATCHES[@]}"; do
-            if git apply --check "$KP/$p" 2>/tmp/patch-err; then
-              echo "$p: not applied yet -> applying"
-              git apply "$KP/$p" || { echo "::error::$p failed to apply"; exit 1; }
-              APPLIED=1
-            elif patch_effects_present "$p"; then
-              echo "$p: net effect present in tree -> skipping"
-            else
-              echo "::error::$p can neither be applied nor is its net effect present - tree/patch mismatch, aborting"
-              exit 1
-            fi
-          done
-          echo "patch_applied=$APPLIED" >> "$GITHUB_OUTPUT"
-
-          # 5) Disable preinit runner to prevent PID 1 replacement bootloop/hang on HyperOS/Dimensity
-          if [ -f drivers/kernelsu/tools/code_generation/code_generation.mk ]; then
-            sed -i '/preinit_runner.mk/d' drivers/kernelsu/tools/code_generation/code_generation.mk
-            echo "ccflags-y += -DKSU_NO_PREINIT" >> drivers/kernelsu/tools/code_generation/code_generation.mk
-          fi
-
-          # 6) Keep ignoring the files the code generators write into the source
+          # 5) Keep ignoring the files the code generators write into the source
           #    tree. The rsync above replaces drivers/kernelsu/.gitignore with
           #    upstream's copy, which does not list them, so they would show up
           #    as untracked noise after every in-tree build.
@@ -181,27 +132,26 @@ jobs:
           #    Written with echo rather than a heredoc: heredoc bodies cannot be
           #    indented inside a YAML block scalar, and an unindented line ends
           #    the scalar and breaks the whole workflow file.
-          if [ -f drivers/kernelsu/.gitignore ]; then
-            {
-              echo ''
-              echo '# Generated at build time by tools/code_generation'
-              echo 'compat/syscall_no.h'
-              echo 'tools/code_generation/syscall_no/syscall_no'
-            } >> drivers/kernelsu/.gitignore
-          fi
+          [ -f drivers/kernelsu/.gitignore ] || : > drivers/kernelsu/.gitignore
+          grep -qxF 'compat/syscall_no.h' drivers/kernelsu/.gitignore || {
+            echo ''
+            echo '# Generated at build time by tools/code_generation'
+            echo 'compat/syscall_no.h'
+            echo 'tools/code_generation/syscall_no/syscall_no'
+          } >> drivers/kernelsu/.gitignore
 
       - name: Verify BakaSU/SUSFS v2.4.0 interface
         run: |
-          python3 .github/scripts/ksu_susfs_compat.py
+          python3 .github/scripts/ksu_susfs_compat.py --root .
 
-      - name: Pin ReSukiSU version in drivers/kernelsu/Kbuild
+      - name: Pin BakaSU version in drivers/kernelsu/Kbuild
         run: |
           python3 .github/scripts/ksu_pin_version.py \
             --kbuild drivers/kernelsu/Kbuild \
-            --count  "${{ steps.rsu_sync.outputs.rsu_count }}" \
-            --tag    "${{ steps.rsu_sync.outputs.rsu_tag }}" \
-            --sha8   "${{ steps.rsu_sync.outputs.rsu_sha }}" \
-            --branch "${{ steps.rsu_sync.outputs.rsu_branch }}"
+            --count  "${{ steps.bakasu.outputs.bakasu_count }}" \
+            --tag    "${{ steps.bakasu.outputs.bakasu_tag }}" \
+            --sha8   "${{ steps.bakasu.outputs.bakasu_sha }}" \
+            --branch "${{ steps.bakasu.outputs.bakasu_branch }}"
 
       - name: Sanity checks (BUILD-GUIDE checklist)
         run: |
@@ -210,12 +160,22 @@ jobs:
           [ "$UAPI_H" -ge 6 ] || { echo "::error::uapi/ has $UAPI_H headers, expected >= 6"; exit 1; }
           grep -q "KERNEL_SU_VERSION" drivers/kernelsu/include/ksu.h
           grep -q 'KSU_VERSION := $(shell expr 30000' drivers/kernelsu/Kbuild
-          grep -q "KSU_COMMIT_SHA  := ${{ steps.rsu_sync.outputs.rsu_sha }}" drivers/kernelsu/Kbuild
+          grep -q "KSU_COMMIT_SHA  := ${{ steps.bakasu.outputs.bakasu_sha }}" drivers/kernelsu/Kbuild
           for d in arm64 arm32 x86_64; do
             [ -d "drivers/kernelsu/hook/$d" ] || { echo "::error::missing drivers/kernelsu/hook/$d"; exit 1; }
           done
           test -f fs/susfs.c && test -f include/linux/susfs.h && test -f include/linux/susfs_def.h
+          grep -q -- '-DKSU_NO_PREINIT' drivers/kernelsu/tools/code_generation/code_generation.mk
           echo "all sanity checks passed"
+
+      # Hard gate: the landed tree must keep every critical Rodin patch, the
+      # gki_defconfig invariants and a parsed workflow set. Nothing is committed
+      # or pushed unless this exits 0.
+      - name: CI guard (scripts/ci-guard.py --pre-build)
+        run: |
+          # check-workflows.py needs PyYAML; the runner usually has it.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          python3 scripts/ci-guard.py --pre-build
 
       - name: Commit and push
         id: commit
@@ -226,32 +186,30 @@ jobs:
           [ "$TRACKED_UAPI" -ge 6 ] || { echo "::error::uapi headers not tracked (got $TRACKED_UAPI) - .gitignore may be swallowing them"; exit 1; }
           if git diff --cached --quiet; then
             echo "no_changes=true" >> "$GITHUB_OUTPUT"
-            echo "ReSukiSU + SUSFS already up to date - nothing to commit"
+            echo "BakaSU already up to date - nothing to commit"
             {
               echo "### Result"
-              echo "- ReSukiSU \`${{ steps.rsu_sync.outputs.rsu_sha }}\` and SUSFS \`${{ steps.landing.outputs.susfs_sha }}\` were already landed - no commit needed"
+              echo "- BakaSU \`${{ steps.bakasu.outputs.bakasu_sha }}\` was already landed - no commit needed"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           {
-            echo "drivers/kernelsu: sync ReSukiSU to ${{ steps.rsu_sync.outputs.rsu_sha }} and pin version ${{ steps.rsu_sync.outputs.rsu_count }}"
+            echo "drivers/kernelsu: sync BakaSU to ${{ steps.bakasu.outputs.bakasu_sha }} and pin version ${{ steps.bakasu.outputs.bakasu_count }}"
             echo ""
-            echo "Re-land ReSukiSU kernel module from $RSU_BRANCH (${{ steps.rsu_sync.outputs.rsu_sha }}, tag ${{ steps.rsu_sync.outputs.rsu_tag }})."
-            echo "SUSFS kernel-side files preserved in-tree; patch source susfs4ksu $SUSFS_BRANCH (${{ steps.landing.outputs.susfs_sha }})."
-            [ "${{ steps.landing.outputs.patch_applied }}" = "1" ] && echo "Kernel-side SUSFS patch(es) were missing and have been re-applied." || true
+            echo "Re-land BakaSU kernel module from $BAKASU_BRANCH (${{ steps.bakasu.outputs.bakasu_sha }}, tag ${{ steps.bakasu.outputs.bakasu_tag }})."
+            echo "SUSFS kernel-side files (v2.4.0 set) preserved in-tree; nothing else is synced."
             echo ""
             echo "Version pinned via vendored Kbuild (no git query):"
-            echo "  KSU_LOCAL_VERSION = ${{ steps.rsu_sync.outputs.rsu_count }}"
-            echo "  KSU_TAG_NAME      = ${{ steps.rsu_sync.outputs.rsu_tag }}"
-            echo "  KSU_COMMIT_SHA    = ${{ steps.rsu_sync.outputs.rsu_sha }}"
-            echo "  KSU_BRANCH_NAME   = ${{ steps.rsu_sync.outputs.rsu_branch }}"
+            echo "  KSU_LOCAL_VERSION = ${{ steps.bakasu.outputs.bakasu_count }}"
+            echo "  KSU_TAG_NAME      = ${{ steps.bakasu.outputs.bakasu_tag }}"
+            echo "  KSU_COMMIT_SHA    = ${{ steps.bakasu.outputs.bakasu_sha }}"
+            echo "  KSU_BRANCH_NAME   = ${{ steps.bakasu.outputs.bakasu_branch }}"
           } > /tmp/commit-msg.txt
           git commit -F /tmp/commit-msg.txt
           git push origin "HEAD:$KERNEL_BRANCH"
           {
             echo "### Result"
-            echo "- ReSukiSU landed: \`${{ steps.rsu_sync.outputs.rsu_sha }}\` (version ${{ steps.rsu_sync.outputs.rsu_count }}, tag ${{ steps.rsu_sync.outputs.rsu_tag }})"
-            echo "- SUSFS files from susfs4ksu@$SUSFS_BRANCH: \`${{ steps.landing.outputs.susfs_sha }}\`"
+            echo "- BakaSU landed: \`${{ steps.bakasu.outputs.bakasu_sha }}\` (version ${{ steps.bakasu.outputs.bakasu_count }}, tag ${{ steps.bakasu.outputs.bakasu_tag }})"
             echo "- pushed to \`$KERNEL_BRANCH\`"
             echo "- build-kernel.yml picks this up automatically (workflow_run) and publishes the Release"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -261,13 +219,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           {
             echo "The [sync-resukisu run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) failed."
-            echo "**Nothing was pushed.** Common causes:"
-            echo "- upstream ReSukiSU Kbuild structure changed (ksu_pin_version.py aborts by design)"
-            echo "- upstream ReSukiSU is unreachable, or the module no longer rsyncs cleanly into drivers/kernelsu"
-            echo "- a SUSFS kernel-side file/version mismatch (the consistency gate aborts by design)"
+            echo "**Nothing was committed or pushed.** Common causes:"
+            echo "- upstream BakaSU layout changed (ksu_pin_version.py aborts by design; toolchain file missing)"
+            echo "- upstream BakaSU is unreachable, or the module no longer rsyncs cleanly into drivers/kernelsu"
+            echo "- a BakaSU/SUSFS kernel-side mismatch (the consistency gate aborts by design)"
+            echo "- \`scripts/ci-guard.py --pre-build\` rejected the tree (critical Rodin patch, gki_defconfig or workflow broken)"
             echo ""
+            echo "The failed step is the first red step in the run log above."
           } > /tmp/issue-body.md
           cat /tmp/issue-body.md >> "$GITHUB_STEP_SUMMARY"
           HAS_ISSUES=$(gh api "repos/${{ github.repository }}" --jq '.has_issues' 2>/dev/null || echo "false")
@@ -275,7 +236,7 @@ jobs:
             echo "::warning::Repository issues are disabled (has_issues=$HAS_ISSUES); failure details recorded in step summary."
             exit 0
           fi
-          EXISTING=$(gh issue list --state open --search "auto-sync ReSukiSU failed in:title" --json number --jq '.[0].number' || true)
+          EXISTING=$(gh issue list --state open --search "auto-sync BakaSU failed in:title" --json number --jq '.[0].number' || true)
           if [ -n "$EXISTING" ]; then
             echo "Issue #$EXISTING already open - not duplicating."
             exit 0

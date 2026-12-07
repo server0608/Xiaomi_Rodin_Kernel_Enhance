@@ -299,20 +299,34 @@ grep -n 'KSU_VERSION\|KSU_LOCAL_VERSION\|KSU_TAG_NAME\|KSU_COMMIT_SHA\|KSU_BRANC
 
 **你可以使用工作流编译内核！** 不需要本地 WSL、工具链和几十 GB 源码：仓库自带的
 `.github/workflows/build-kernel.yml` 在云端完成 clang-r596125 全量编译、lz4 legacy
-打包和 ReSukiSU 管理器配对下载，产物下载即用。
+打包和 BakaSU 管理器配对下载，产物下载即用。
 
 ## 触发方式
 
 - 手动：仓库 **Actions** → 左侧选 **build-kernel** → **Run workflow** → 分支保持
   `bsp-rodin-v-oss-bp` → 点击运行（需要重建已发布过的版本时勾选 `force`）；
 - 命令行：`gh workflow run build-kernel.yml -R <owner>/Xiaomi_Rodin_Kernel_Enhance --ref bsp-rodin-v-oss-bp`；
-- 自动（每日）：`sync-android15-6.6-lts`（18:30 UTC）与 `sync-resukisu`（18:50 UTC）
-  成功后经 `workflow_run` 链式触发；另有 19:15 UTC（次日 03:15 UTC+8）的 `schedule`
-  兜底一次，防止两个同步工作流失败时当天没有构建。
+- 自动（每日）：`sync-android15-6.6-lts`（18:37 UTC / 02:37 UTC+8）与
+  `sync-resukisu`（18:53 UTC / 02:53 UTC+8）成功后经 `workflow_run` 链式触发；另有
+  19:19 UTC（次日 03:19 UTC+8）的 `schedule` 兜底一次，防止两个同步工作流失败时
+  当天没有构建。
 
 三者都会先跑一个轻量 `gate`（约 1 分钟）：读取**最新 Release 正文里的
-`rodin-build-sha` 标记**，若分支 tip 已经构建并发布过就跳过编译，因此不会因为
-多次触发而在同一天重复出包。
+`rodin-build-sha` 标记**，若分支 tip 已经构建并发布过就跳过编译；若 tip 只是在
+已发布提交之上追加了 `docs/`、`.github/`、`README*`、`AGENTS.md`、`BUILD-GUIDE.md`
+或 guard 脚本（`scripts/{ci-guard,abi-guard,check-workflows,kmi-crc-check}.py`）这类**非内核**
+改动（通过 `compare` API 判断），同样跳过——这些改动不会改变 Image 的任何字节。
+因此不会因为多次触发或纯文档提交而重复出包；需要重刷时手动触发并勾选 `force`。
+
+## 硬闸（失败即中断，绝不发包）
+
+| 阶段 | 命令 | 拦什么 |
+|---|---|---|
+| 合并 / 同步 / 编译前 | `scripts/ci-guard.py --pre-build` | 关键 Rodin 补丁丢失（`mkp`/`zram`/`zsmalloc` 跳过、SUSFS `type_value`、`-DKSU_NO_PREINIT`）、`gki_defconfig` 不变量被改（必需项非 `=y`、debug/lockdep 项被打开）、README 不一致、`ksu_susfs_compat.py` / workflow 解析失败 |
+| `make Image Image.lz4` 之后、打包/上传/发 Release 之前 | `scripts/ci-guard.py --post-build .` | **实际 `.config`** 被 Kconfig 传递依赖拉入禁用项、`Image`@0x38 ≠ `ARMd`、`Image.lz4` 魔数 ≠ `02214c18`、`vmlinux` 里没有 mkp 跳过字符串、冻结 GKI ABI 有非预期结构体变化（`abi-guard.py --use-stg`，需要 `dwarves`/`pahole`） |
+
+任一项失败：该步骤直接红，`build` job 会开/更新 issue `[ci-guard] build-kernel failed`
+（含 commit、失败步骤、run 链接，并注明 Release 发布已被阻止）。
 
 ## 自动化闭环（每日同步 → 构建 → 发布）
 
@@ -337,7 +351,7 @@ Release 资产：`Rodin-<版本>-AnyKernel3.zip`（可刷包）+ 两个 arm64-v8
 3. 校验 `Image.lz4` 魔数为 `02214c18`（LZ4 legacy）；若不是则自动用 `lz4 -l` 重压并复检；
 4. 组装 AnyKernel3（WildKernels gki-2.0）：内核 blob 命名为 `Image`（设备只认这个名字），
    内容为 lz4 legacy 压缩的内核，并写入版本号到 kernel.string；
-5. 从 ReSukiSU 上游 main 的 Build Manager CI 中，取与内核树 `drivers/kernelsu/Kbuild`
+5. 从 BakaSU 上游 main 的 Build Manager CI 中，取与内核树 `drivers/kernelsu/Kbuild`
    固定的 `KSU_COMMIT_SHA` **相同 commit** 的构建产物（管理器与内核模块版本严格一致），
    过滤后只保留 arm64-v8a 的 release 与 spoofed 两个 APK。
 
@@ -346,8 +360,8 @@ Release 资产：`Rodin-<版本>-AnyKernel3.zip`（可刷包）+ 两个 arm64-v8
 | 产物 | 内容与用法 |
 |---|---|
 | `Rodin-<版本>-AnyKernel3`（artifact） | 可刷包本体。下载得到的 zip 就是 AK3 包（根目录 `anykernel.sh` / `Image` / `META-INF/`），TWRP/KernelSU 直接选中刷入，**无需先解包** |
-| `rodin-<版本>-manager`（artifact） | ReSukiSU 管理器 release 变体（arm64-v8a 单 APK） |
-| `rodin-<版本>-manager-spoofed`（artifact） | ReSukiSU 管理器 spoofed 变体（arm64-v8a 单 APK） |
+| `rodin-<版本>-manager`（artifact） | BakaSU 管理器 release 变体（arm64-v8a 单 APK） |
+| `rodin-<版本>-manager-spoofed`（artifact） | BakaSU 管理器 spoofed 变体（arm64-v8a 单 APK） |
 | `Rodin-<版本>-AnyKernel3.zip` + 两个 APK（Release） | 同一个构建的正式发布：tag 形如 `v6.6.30-…-20260913-1915`，tag 指向被编译的那个 commit |
 
 ## 注意
@@ -357,6 +371,7 @@ Release 资产：`Rodin-<版本>-AnyKernel3.zip`（可刷包）+ 两个 arm64-v8
   同一天多次触发只会产生一个 Release；需要重刷时手动触发并勾选 `force`；
 - 管理器版本一致性：按 `KSU_COMMIT_SHA` 精确匹配上游 CI run；若对应产物已过期（GitHub
   默认保留 90 天），自动回退到上游最新成功构建并在日志中 `::warning` 提示；
-- 权限：本工作流需要 `contents: write` 才能创建 tag 与 Release（已写在 workflow 里）。
+- 权限：本工作流需要 `contents: write` 才能创建 tag 与 Release，`issues: write` 用于
+  ci-guard 失败告警（均已写在 workflow 里）。
 
-> 最后更新：2026-09-13（新增：每日同步 → 自动构建 → 发布 Release 的链式闭环）
+> 最后更新：2026-12-07（恢复每日定时调度，新增 `scripts/ci-guard.py` 前后置硬闸与失败 issue 告警）

@@ -139,6 +139,13 @@ scripts/abi-guard.py --write-baseline   # 记录当前构建为新基线
 
 基线文件：`docs/abi-baseline.json`（由**实机验证通过**的构建生成）。
 
+`--use-stg` 模式只有三个例外：`ZSTD_CCtx_params_s`、`ZSTD_CCtx_s`、`ZSTD_DCtx_s`。
+本树的 `lib/zstd` 比冻结快照新，这三个上下文结构体确实更大；它们只属于
+`CONFIG_ZSTD_COMPRESS/DECOMPRESS=y` 的内建代码，厂商模块无法按它们的布局编译，
+因此不构成 ABI 破坏。除此之外**任何**类型大小变化都会非零退出。
+`scripts/ci-guard.py --post-build` 会在每次 CI 构建后自动跑 `--use-stg`，并先确认
+zstd 仍是内建（`=m` 会立即失败，因为那时例外不再成立）。
+
 **真实案例**：`CONFIG_READ_ONLY_THP_FOR_FS=y` 看起来只是打开一个 THP 特性，
 实际会给 `struct address_space` 加 `atomic_t nr_thps`：
 

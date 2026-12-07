@@ -139,13 +139,15 @@
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `sync-android15-6.6-lts.yml` | 仅手动 `workflow_dispatch`（定时 `37 18 * * *` 已暂停） | 合并 AOSP ACK 基线 |
-| `sync-resukisu.yml` | 仅手动 `workflow_dispatch`（定时 `53 18 * * *` 已暂停） | 同步 BakaSU 并保持兼容修复 |
-| `build-kernel.yml` | 手动 `workflow_dispatch` + `workflow_run`（定时 `19 19 * * *` 已暂停） | 构建、打包、发 Release |
+| `sync-android15-6.6-lts.yml` | 定时 `37 18 * * *`（02:37 UTC+8）+ 手动 | 合并 AOSP ACK 基线 |
+| `sync-resukisu.yml` | 定时 `53 18 * * *`（02:53 UTC+8）+ 手动 | 同步 BakaSU 并保持兼容修复 |
+| `build-kernel.yml` | 定时 `19 19 * * *`（03:19 UTC+8）+ 手动 + `workflow_run` | 构建、打包、发 Release |
 
-> **2026-12-07 状态更新**：`6.6.162+` 的相机死机根因已定位为厂商 `mkp.ko` 并在 `90a99d59242f` 中修复，主分支已推进到 `6.6.163`（见 §1 / §9.7）。三个工作流的 `schedule` 仍保持**注释停用**（避免夜间自动合并/自动发包越过人工验证流程），手动 `workflow_dispatch` 与本地构建发布不受影响。
+> **2026-12-07 恢复定时调度**：`6.6.162+` 的相机死机根因已定位为厂商 `mkp.ko` 并在 `90a99d59242f` 中修复，主分支已推进到 `6.6.163`（见 §1 / §9.7），因此三个工作流的 `schedule` **重新启用**（Plan B：全自动定时同步 + 构建，用硬闸兜底）。
+> 新增两道硬闸 `scripts/ci-guard.py`：`--pre-build` 在合并/同步提交/编译前校验关键 Rodin 补丁（`mkp`/`zram`/`zsmalloc` 跳过、SUSFS `type_value`、`-DKSU_NO_PREINIT`）、`gki_defconfig` 不变量、README 一致性、`ksu_susfs_compat.py` 与 workflow 解析；`--post-build` 在 `make Image Image.lz4` 之后、打包/发版之前校验**实际 `.config`**、两个镜像魔数、`vmlinux` 内的 mkp 跳过字符串以及冻结 GKI ABI（`abi-guard.py --use-stg`）。任何失败都会开/更新 issue（`[ci-guard] build-kernel failed`、`[auto-sync] … blocked by ci-guard`）并阻止 Release 发布。
+> `build-kernel` 的 `gate` 另有一条去重规则：若分支 tip 只是在已发布提交之上追加了 `docs/`、`.github/`、`README*`、`AGENTS.md`、`BUILD-GUIDE.md` 以及 `scripts/{ci-guard,abi-guard,check-workflows,kmi-crc-check}.py` 这类非内核改动（用 `compare` API 判断），同样跳过编译，避免为纯文档/CI 提交白跑 45 分钟；`scripts/` 下其余文件（内核构建脚本）仍会触发重建。`force=true` 可强制重建。
 
-> **2026-11-27 定时调度暂停说明**：因 `6.6.162 + SuSFS v2.4.0 + BakaSU 57b2db60` 升级批次触发整机死机/看门狗复位（见 §9.7），已将实验历史另存到 `exp/6.6.162-susfs24` 并将主分支回退到稳定 `6.6.144`（`7a6714fea2d9`）。三个工作流的 `schedule` 均已暂停，防止夜间自动合并 `6.6.162+`、拉取不匹配 SuSFS v2.3.0 的新版 BakaSU 或自动发包；手动 `workflow_dispatch` 仍可用。
+> **2026-11-27 定时调度暂停说明**：因 `6.6.162 + SuSFS v2.4.0 + BakaSU 57b2db60` 升级批次触发整机死机/看门狗复位（见 §9.7），已将实验历史另存到 `exp/6.6.162-susfs24` 并将主分支回退到稳定 `6.6.144`（`7a6714fea2d9`）。**当时**三个工作流的 `schedule` 均已暂停，防止夜间自动合并 `6.6.162+`、拉取不匹配 SuSFS v2.3.0 的新版 BakaSU 或自动发包；根因修复后已于 2026-12-07 连同 `scripts/ci-guard.py` 硬闸一起恢复。
 
 > **2026-11-24 定时调度修复**：三个工作流自 2026-11-09 起 `schedule` 静默停摆（状态仍显示 `active`，手动 `workflow_dispatch` 正常），与 11-08 `sync-resukisu.yml` 解析失败及 11-09 18:07–19:20 UTC GitHub Actions 核心数据库迁移故障窗口完全重合。已将三个 `cron` 改为非整点奇数分钟并推送到默认分支，同时通过 GitHub API 执行 `disable` → `enable` 强制重新注册定时调度。
 

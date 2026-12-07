@@ -72,6 +72,18 @@
 8. **不得虚构收益。**
    没有 A/B 数据就不写"提升 X%"。README 措辞保持"反向移植上游修复"。
 
+9. **CI 闸门不得绕过。**
+   三个工作流（`sync-android15-6.6-lts` 02:37、`sync-resukisu` 02:53、`build-kernel` 03:19，
+   均为 UTC+8）每日自动运行，`scripts/ci-guard.py` 是**硬闸**：
+   - `--pre-build`：提交/推送/编译前（关键 Rodin 补丁 + `gki_defconfig` 不变量 +
+     README 一致性 + `ksu_susfs_compat.py` + `check-workflows.py`）；
+   - `--post-build <build_dir>`：`make Image Image.lz4` 之后、打包/上传/发 Release 之前
+     （实际 `.config`、两个镜像魔数、`vmlinux` 内的 mkp 跳过字符串、冻结 GKI ABI）。
+
+   任何一项失败必须中断流程并开/更新 issue，**不得**用 `continue-on-error`、注释掉
+   步骤或 `--strict` 之外的手段"临时绕过"。`scripts/check-workflows.py` 同时强制
+   三个工作流的 `schedule` 与 ci-guard 契约（改 workflow 后必须跑一次）。
+
 ## 3. 构建与校验
 
 ```bash
@@ -86,6 +98,13 @@
 | `arch/arm64/boot/Image.lz4` | `02 21 4c 18`（LZ4 legacy） | `od -An -tx1 -N4 arch/arm64/boot/Image.lz4` |
 
 工具链：`/home/server0608/toolchains/clang-r596125`（Google Clang 22）。
+
+上面的检查已脚本化，本地构建后直接跑（CI 用同一套）：
+
+```bash
+python3 scripts/ci-guard.py --pre-build              # 改动/推送前
+python3 scripts/ci-guard.py --post-build <build目录>  # 编译后、打包前
+```
 
 ## 4. 常用审计命令
 

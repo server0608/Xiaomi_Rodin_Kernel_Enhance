@@ -31,9 +31,11 @@ Only differences introduced since that baseline are reported.
 Usage:
     scripts/abi-guard.py --write-baseline    # record the current build
     scripts/abi-guard.py                     # compare against the baseline
-    scripts/abi-guard.py --stg               # compare against the frozen snapshot
+    scripts/abi-guard.py --use-stg           # compare against the frozen snapshot
     scripts/abi-guard.py --json
     scripts/abi-guard.py --list-changed      # only show differences
+    scripts/abi-guard.py --allow STRUCT      # extra stg-mode allowance
+    scripts/abi-guard.py --strict            # no allowance at all
 
 Exit status: 0 when every ABI type still has its frozen size, 1 when a size
 changed, 2 on a usage or I/O error.
@@ -130,6 +132,20 @@ def read_vmlinux_sizes(vmlinux: Path, pahole: str) -> dict[str, int]:
 
 BASELINE_VERSION = 1
 
+# The frozen .stg snapshot predates this tree's lib/zstd, so the encoder and
+# decoder contexts are legitimately larger here.  Those three types are private
+# to zstd: this configuration builds it in (CONFIG_ZSTD_COMPRESS/DECOMPRESS=y),
+# so no prebuilt vendor module can be compiled against their layout, and a size
+# difference cannot corrupt anything.  Anything else that changes size is a real
+# ABI break and still fails.
+STG_ALLOWED_TYPES = frozenset(
+    {
+        "ZSTD_CCtx_params_s",
+        "ZSTD_CCtx_s",
+        "ZSTD_DCtx_s",
+    }
+)
+
 
 def read_baseline(path: Path) -> tuple[dict[str, int], str]:
     """Return ({type: size}, origin description) from a recorded baseline."""
@@ -157,10 +173,27 @@ class Report:
     matched: int = 0
     changed: list[tuple[str, int, int]] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    allowed: list[tuple[str, int, int]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.changed
+
+
+def split_allowed(
+    report: Report, allowed: frozenset[str] | set[str]
+) -> Report:
+    """Move the expected lib/zstd divergences out of the failure list."""
+    if not allowed:
+        return report
+    still_changed = []
+    for name, frozen, built in report.changed:
+        if name in allowed:
+            report.allowed.append((name, frozen, built))
+        else:
+            still_changed.append((name, frozen, built))
+    report.changed = still_changed
+    return report
 
 
 def compare(
@@ -208,6 +241,19 @@ def main() -> int:
         "--use-stg",
         action="store_true",
         help="compare against the frozen .stg snapshot instead of the baseline",
+    )
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="TYPE",
+        help="in --use-stg mode, also tolerate a size change of TYPE "
+        "(repeatable; the three lib/zstd contexts are always tolerated)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="tolerate nothing, not even the lib/zstd contexts",
     )
     parser.add_argument("--json", action="store_true", help="emit JSON")
     parser.add_argument(
@@ -259,6 +305,9 @@ def main() -> int:
     report = compare(
         {n: AbiType(n, s) for n, s in expected.items()}, actual
     )
+    if use_stg and not args.strict:
+        allowed = set(STG_ALLOWED_TYPES) | set(args.allow)
+        report = split_allowed(report, allowed)
 
     if args.json:
         print(
@@ -273,6 +322,10 @@ def main() -> int:
                     "changed": [
                         {"type": n, "frozen": f, "built": b}
                         for n, f, b in report.changed
+                    ],
+                    "allowed": [
+                        {"type": n, "frozen": f, "built": b}
+                        for n, f, b in report.allowed
                     ],
                     "missing": report.missing,
                 },
@@ -290,6 +343,11 @@ def main() -> int:
         print(f"types not built : {len(report.missing)}")
         print()
 
+    for name, frozen_size, built_size in report.allowed:
+        delta = built_size - frozen_size
+        print(f"[ALLOWED] {name}: frozen {frozen_size} -> built {built_size} "
+              f"({delta:+d} bytes; expected divergence, see STG_ALLOWED_TYPES)")
+
     for name, frozen_size, built_size in sorted(report.changed):
         delta = built_size - frozen_size
         print(f"[CHANGED] {name}: frozen {frozen_size} -> built {built_size} "
@@ -300,7 +358,6 @@ def main() -> int:
             print("All frozen ABI types keep their original size.")
             print("Safe to load against prebuilt vendor modules.")
         return 0
-
     print()
     print(f"{len(report.changed)} ABI type(s) changed size.")
     print()
