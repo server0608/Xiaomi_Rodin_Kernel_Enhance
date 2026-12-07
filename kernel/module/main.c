@@ -3049,19 +3049,40 @@ static int unknown_module_param_cb(char *param, char *val, const char *modname,
 }
 
 /* Module within temporary copy, this doesn't do any allocation  */
-/* RODIN: these modules are built into this kernel.  Vendor first-stage
- * init still tries to load zsmalloc.ko/zram.ko from the vendor ramdisk,
- * which fails with "exports duplicate symbol" and panics with exit 127.
- * Skip them here so insmod returns success without actually loading.  */
-static bool rodin_skip_builtin_module(const char *name)
+/* RODIN: modules the stock vendor ramdisk asks for that must not be loaded.
+ * In every case the load is answered with success and nothing is loaded: the
+ * vendor first-stage loader aborts its whole load list on any failure.
+ *
+ * zram/zsmalloc are built into this kernel, so the vendor ramdisk's
+ * zram.ko/zsmalloc.ko loads fail with "exports duplicate symbol" and the
+ * loader panics with exit 127.
+ *
+ * mkp is MediaTek's Kernel Patch Protection, the kernel-side half of the
+ * anti-tamper stack whose other half runs inside the GenieZone hypervisor.
+ * It is a closed-source blob whose baked-in kernel layout constants (the
+ * fixmap window it hands the hypervisor to tell legitimate kernel writes from
+ * tampering) are compiled from the stock kernel.  From 6.6.162 on they no
+ * longer match this tree, so the module arms itself against a memory map that
+ * does not exist and corrupts the swapper_pg_dir entry covering the top of the
+ * vmalloc area (entry 259: a descriptor whose physical address field is 2^39).
+ * The first big vmalloc user, CamX, then takes a level-0 translation fault and
+ * the secure side punishes with a dabt to EL1 (FAR 0xfedcba9876543210).  The
+ * constants cannot be corrected from the kernel side, and MKP's purpose is to
+ * kill a kernel whose text/rodata was modified, which this kernel does on
+ * purpose anyway, so the only sane policy is not to run it.  Insmod still
+ * succeeds, which is what the stock loader needs.
+ */
+static const char *rodin_skip_module_reason(const char *name)
 {
 	if (!name)
-		return false;
+		return NULL;
 	if (!strncmp(name, "zram", 4) && !name[4])
-		return true;
+		return "already built-in";
 	if (!strncmp(name, "zsmalloc", 8) && !name[8])
-		return true;
-	return false;
+		return "already built-in";
+	if (!strcmp(name, "mkp"))
+		return "stock KPP blob, not run on this tree";
+	return NULL;
 }
 
 static int early_mod_check(struct load_info *info, int flags)
@@ -3105,6 +3126,7 @@ static int load_module(struct load_info *info, const char __user *uargs,
 {
 	struct module *mod;
 	bool module_allocated = false;
+	const char *skip_reason;
 	long err = 0;
 	char *after_dashes;
 
@@ -3136,9 +3158,11 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	err = early_mod_check(info, flags);
 	if (err)
 		goto free_copy;
-	/* RODIN: silently skip builtin zram/zsmalloc loads. */
-	if (rodin_skip_builtin_module(info->name)) {
-		pr_warn("module %s already built-in, skipping load\n", info->name);
+	/* RODIN: silently skip builtin zram/zsmalloc and the stock mkp loads. */
+	skip_reason = rodin_skip_module_reason(info->name);
+	if (skip_reason) {
+		pr_warn("module %s: %s, skipping load\n",
+			info->name, skip_reason);
 		goto free_copy;
 	}
 
