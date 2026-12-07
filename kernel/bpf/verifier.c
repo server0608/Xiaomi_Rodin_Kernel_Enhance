@@ -14297,7 +14297,7 @@ static void reg_set_min_max(struct bpf_reg_state *true_reg,
 						     tnum_const(uval32));
 		} else {
 			false_64off = tnum_and(false_64off, tnum_const(~uval));
-			if (is_power_of_2(uval))
+			if (hweight64(uval) == 1)
 				true_64off = tnum_or(true_64off,
 						     tnum_const(uval));
 		}
@@ -19317,6 +19317,10 @@ static int do_misc_fixups(struct bpf_verifier_env *env)
 			if (!allow_tail_call_in_subprogs(env))
 				prog->aux->stack_depth = MAX_BPF_STACK;
 			prog->aux->max_pkt_offset = MAX_PACKET_OFF;
+			prog->aux->max_rdonly_access = U32_MAX;
+			prog->aux->max_rdwr_access = U32_MAX;
+			if (prog->type == BPF_PROG_TYPE_RAW_TRACEPOINT_WRITABLE)
+				prog->aux->max_tp_access = U32_MAX;
 
 			/* mark bpf_tail_call as different opcode to avoid
 			 * conditional branch in the interpreter for every normal
