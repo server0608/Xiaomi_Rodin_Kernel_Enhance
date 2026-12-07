@@ -11,7 +11,7 @@
 | 设备 | 小米 Redmi Turbo 4 / POCO X7 Pro，代号 **rodin** |
 | SoC | MediaTek **MT6897** Dimensity 8400 Ultra，8× Cortex-A725（1+3+4） |
 | 系统 | HyperOS 3（Android 16），**GKI** 架构，GKI 世代 `android15-6.6` |
-| 内核 | Linux **6.6.144**，arm64，`-mcpu=cortex-a725` |
+| 内核 | Linux **6.6.163**，arm64，`-mcpu=cortex-a725` |
 | 分支 | `bsp-rodin-v-oss-bp`（主构建分支） |
 | 基线 | AOSP `android15-6.6-lts`（ACK） |
 
@@ -121,18 +121,73 @@ curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/p
   `drivers/kernelsu/tools/code_generation/syscall_no/syscall_no`
   是构建产物，已在 `.gitignore` 中忽略。
 
-## 6. 当前状态速查
+## 6. 死机取证优先 / 厂商闭源 blob（2026-12-07 `mkp` 事故教训）
 
-- 内核 6.6.144，与 AOSP `android15-6.6-lts` **完全同步**（零落后）。
+> 背景：`6.6.144 → 6.6.162/163` 后「开相机 20–40 秒整机卡死」。当时先怀疑 LTS 上游
+> 数千个提交、准备叠加 `DEBUG_*` 抓栈，方向全错：元凶是 `vendor_boot` 里的闭源
+> `mkp.ko`。完整证据链见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7 与
+> [`docs/PATCH-AUDIT.md`](docs/PATCH-AUDIT.md)「6.6.163 LTS 升级批次」。
+
+### 6.1 任何 hard-lockup / panic 重启：先取证，再猜
+
+1. **先拿 `pstore` 与 `oops` 分区**，再动代码：
+   ```bash
+   adb shell su -M            # 需要 root；否则进 recovery
+   adb shell 'ls -l /sys/fs/pstore/'
+   adb shell 'cat /sys/fs/pstore/console-ramoops-0' > .local/logs/ramoops.txt
+   adb shell 'cat /sys/fs/pstore/console-ramoops'   # 老内核/老 pstore 布局
+   adb shell 'cat /proc/last_kmsg' > .local/logs/last_kmsg.txt  # 若存在
+   adb pull /dev/block/by-name/oops .local/logs/oops.bin        # 需 su
+   ```
+   必看字段：`FAR` / `ESR` / `PC` / `LR` / 调用栈，以及**开机阶段的模块加载日志**
+   （`insmod`、`module: …` 行）——跳过与强加载的痕迹都在那里。
+2. **不要**一上来就堆 `DEBUG_ATOMIC_SLEEP` / `DEBUG_PREEMPT` / `DEBUG_LIST` /
+   `DEBUG_OBJECTS*`。本树 `panic_on_oops=1` 且 `kernel/panic.c` 的 debug-capture v2
+   会 `emergency_restart()`，厂商驱动的任意 `BUG()` 都变成无限重启，直接失去取证能力
+   （2026-11-30 已踩过一次，见 PATCH-AUDIT 附录）。
+3. **不要从「LTS 差了几千个提交」开始二分**。先确认故障是否与固定的闭源组件相关，
+   再谈上游范围。
+
+### 6.2 延迟 / 非本地 fault → 先怀疑闭源厂商 blob
+
+- `vendor_boot` / `vendor_dlkm` 里的闭源 `.ko`（安全、hypervisor、内存保护类，如
+  `mkp`、`mrdump`、`gz_*`）**内嵌的是原厂内核的编译期布局常量**
+  （典型：fixmap 窗口、物理地址掩码、页表索引）。
+- 本树 `CONFIG_MODULE_FORCE_LOAD=y`，它们会带着 `disagrees about version of symbol`
+  强行加载，内核不会拒绝，也不会自动修正偏移。
+- LTS 升级只要挪动布局，这些 blob 会在**开机时**就写坏内核结构
+  （实例：`swapper_pg_dir[259]` 被写成物理地址字段为 `2^39` 的描述符），
+  然后在**毫不相干的子系统**里延迟引爆：
+  CamX 首次大量 `vmalloc` → `0xffffffffc0000000` level-0 转换错误 →
+  GenieZone EL1 `dabt`（`FAR=0xfedcba9876543210`）→ MTK AP watchdog 硬复位。
+- **判据**：症状与某个 userspace 行为（开相机、录屏、大文件拷贝）强相关，但 `pstore`
+  为空、无 oops、无内核栈——说明不是内核主动 panic，而是被安全侧 / 看门狗杀死，
+  应优先排查「谁在开机时把页表写坏了」。
+
+### 6.3 低成本 A/B：先看 refcount，再在装载器里干净跳过
+
+1. 先 `lsmod` / `cat /sys/module/<name>/refcnt` 看引用计数。
+   叶子模块（`refcount=0`）可以安全跳过，不会拖垮其它模块。
+2. 用 `kernel/module/main.c` 的 `rodin_skip_module_reason()` 做跳过：
+   在 `early_mod_check()` 之后 **返回 `0`**（成功但不加载任何东西），
+   **不要返回错误**——原厂首阶段装载器遇到任何失败都会中止整张装载列表。
+   同时 `pr_warn` 打出模块名与原因，让下一个人一眼看出「这里是被刻意跳过的」。
+3. **双向验证**：跳过 → 不复现；放开 → 复现，才可定案。只做单向不算结论。
+
+## 7. 当前状态速查
+
+- 内核 **6.6.163**（AOSP `android15-6.6-lts` @ `75935bb82f02`），主分支 `bsp-rodin-v-oss-bp`。
+- 相机死机已修复：`kernel/module/main.c` 装载期跳过厂商 `mkp`（`90a99d59242f`）。
 - 已合入 backport **17 个**：9 个早期提交 + 8 个 2026-11-08 实机验证通过
   （调度 6 + 内存 2 + 网络 1 + 空闲 2，其中 2 个精选自 6.18）。
-- 全部通过 `scripts/abi-guard.py` 校验，10783 个 ABI 类型无变化。
-- 最新刷机包：`out/AnyKernel3-Rodin-6.6.144-...-840894-g8d7f2cae57bd-dirty-20261108-2326.zip`
-- 配套管理器：BakaSU 版本号 **35257**，内核模块 commit `516d3e87`。
+- 全部通过 `scripts/abi-guard.py` 校验，**10813** 个 ABI 类型无变化（基线随 6.6.163 刷新）。
+- 最新刷机包：`out/AnyKernel3-Rodin-6.6.163-403Forbidden-g28713455fa9d-20261207-2213.zip`
+  （回退副本在 `.local/rollback/`）。
+- 配套管理器：BakaSU Version Code **35306**，内核模块 commit `ed3c9830`。
 
 完整台账见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md)。
 
-## 7. 文档维护约定
+## 8. 文档维护约定
 
 上下文会被压缩，**文档是唯一可靠记忆**。因此：
 
