@@ -1,6 +1,6 @@
 # Xiaomi Rodin Kernel Enhance
 
-[![Kernel](https://img.shields.io/badge/kernel-6.6.144_LTS-blue)](https://kernel.org)
+[![Kernel](https://img.shields.io/badge/kernel-6.6.163_LTS-blue)](https://kernel.org)
 [![Base](https://img.shields.io/badge/base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
 [![Root](https://img.shields.io/badge/Root-BakaSU-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS-green)](https://gitlab.com/simonpunk/susfs4ksu)
@@ -39,20 +39,21 @@
 
 ### 稳定性修复
 - 修复概率性开机卡死，恢复 vendor 模块兼容
+- **修复 `6.6.162+` 开相机整机卡死**：装载期跳过厂商 `mkp.ko`（MediaTek Kernel Patch Protection），根因与实证见下方「当前稳定状态与最近更新」
 - 在小米官方内核基础上反向移植上游修复
 
 调优理念是**性能与续航兼顾**——所有提升均来自编译时优化、更新的内核、更新的算法，以及对小米官方内核的 bug 修复，没有偏向任何一方的激进调整。
 
 ## 当前稳定状态与最近更新
 
-- **内核版本**：Linux 6.6.144 (Android 15 GKI)
+- **内核版本**：Linux 6.6.163 (Android 15 GKI)
 - **目标平台**：Xiaomi Rodin / MT6897 (Dimensity 8400 Ultra)
-- **源码基线**：稳定基线 `7a6714fea2d9`（上游 ACK 合并点 `1c39bb5f635a`，与实机稳跑 36h+ 的 `fc96916230e9` 内核源码一致）
-- **Root 组件**：BakaSU `8b98ae91`，Version Code **35304**，UAPI **6**，搭配 SuSFS **`v2.4.0`**；请使用同提交官方管理器。
-- **LTS 冻结说明（2026-12-01 定位完毕）**：`6.6.162` 及以后的 AOSP LTS 在本机启动相机 20–40 秒必整机卡死并被 MTK 看门狗复位。实机四点对照已把归因定死：**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更，SuSFS v2.4.0 与 BakaSU 均无责**（`6.6.144 + SuSFS v2.4.0 + BakaSU 6a9851e0` 实测完全正常）。因此主分支冻结在 **6.6.144**，`6.6.162/6.6.163` 的完整历史保留在实验分支，详见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7。
+- **源码基线**：AOSP `android15-6.6-lts` @ `75935bb82f02`（Linux 6.6.163，本地合并提交 `352dea56ca96`）
+- **Root 组件**：BakaSU `ed3c9830`，Version Code **35306**，UAPI **6**，搭配 SuSFS **`v2.4.0`**（含 `SUS_TYPE_HLIST` 修复）；请使用同提交官方管理器。
+- **相机死机已修复（2026-12-07）**：`6.6.162` 起「启动相机 20–40 秒后整机卡死并被 MTK 看门狗复位」的根因最终落在**厂商 `mkp.ko`（MediaTek Kernel Patch Protection）**。这个闭源 blob 内嵌的是原厂内核的 fixmap 窗口常量，`6.6.162+` 上与本树不再匹配，于是把 `swapper_pg_dir[259]` 写成物理地址字段为 2^39 的描述符；首个大 vmalloc 使用者 CamX 随即在 `ffffffffc0000000` 触发 level-0 转换错误，安全侧以 `FAR 0xfedcba9876543210` 的 dabt 复位整机。修复见提交 `90a99d59242f`：`kernel/module/main.c` 在装载期跳过 `mkp`（`insmod` 仍返回成功，原厂首阶段装载脚本不受影响）。上游同源分析见 [`omajili-manbu/Xiaomi_Rodin_Kernel_Enhance#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17)。已实机验证：跳过 `mkp` 后相机正常，`6.6.163` 正常开机；历史定位过程见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7。
 - **网络栈优化**：内核层硬锁定 **BBRv3** 拥塞控制与 **FQ** 队列调度，拦截 Android userspace 脚本覆写，全系统开机自启生效
 - **内存回收保护**：内核层硬锁定 **MGLRU** 核心开关，避免系统 `init.rc` 误关导致空闲内存持续流失
-- **ABI 保护机制**：`scripts/abi-guard.py` 在每次构建后比对 10783 个冻结 ABI 类型的大小，任何结构体布局变化立即拦截。闭源厂商模块按固定布局编译，内核又不会拒绝 CRC 不匹配的模块，所以这项检查是刷机前的必需步骤。
+- **ABI 保护机制**：`scripts/abi-guard.py` 在每次构建后比对 10813 个冻结 ABI 类型的大小，任何结构体布局变化立即拦截。闭源厂商模块按固定布局编译，内核又不会拒绝 CRC 不匹配的模块，所以这项检查是刷机前的必需步骤。
 
 ### 已合入的上游 Backport
 
@@ -100,9 +101,9 @@
 
 ## 分支
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — 主稳定分支（当前固定在实机验证稳定的 **6.6.144 + BakaSU `7b65bde0` + SuSFS `v2.3.0`**）
-- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) — 隔离分支（保存 `6.6.162/6.6.163` 的完整历史，**开相机会死机，请勿用于日用**）
-- [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — 诊断分支（6.6.163 基线 + 仅锁死检测器，用于将来抓 LTS 死机栈）
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — 主稳定分支（实机验证：**6.6.163 + `mkp` 装载跳过 + BakaSU `ed3c9830`（35306）+ SuSFS `v2.4.0`**）
+- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) — 隔离分支（保存 `6.6.162` 及死机定位过程的完整历史，仅供追溯；根因已修复并合入主分支）
+- [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — 诊断分支（6.6.163 基线 + 仅锁死检测器，用于抓当时那次死机栈；现已被 `mkp` 修复取代）
 
 ## 计划
 

@@ -1,6 +1,6 @@
 # 项目状态台账
 
-> 最后更新：2026-12-01
+> 最后更新：2026-12-07
 > 本文件记录**客观事实**（版本、提交、配置），决策理由见
 > [`PATCH-AUDIT.md`](PATCH-AUDIT.md)，硬约束见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -11,19 +11,19 @@
 | 设备 | Redmi Turbo 4 / POCO X7 Pro，代号 `rodin` |
 | 系统 | HyperOS 3 / HyperOS 4（实测含 `OS4.0.0.15.XPTCNXM` / Android 17） |
 | GKI 世代 | `android15-6.6`（命名指内核分支，非设备 Android 版本） |
-| 内核版本 | **6.6.144**（已实机验证稳定 36h+） |
-| AOSP 合并基线 | `android15-6.6-lts` @ `1c39bb5f635a`（本地合并提交 `76219f706bf4`） |
-| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.163`，但 **6.6.162 及以后在实机上开相机必死机**，因此**冻结在 6.6.144**（结论见 §9.7） |
-| SuSFS | **v2.4.0**（`f98f082`，已实机验证稳定） |
-| BakaSU | **`8b98ae91`**（`v4.2.0-rc3`，Version Code **35304**） |
-| 稳定回退基线 | `90b552b79c82` 及更早的 `7a6714fea2d9`（内核源码等同稳跑 36h+ 的 `fc96916230e9`） |
+| 内核版本 | **6.6.163**（`android15-6.6-lts` @ `75935bb82f02`，实机验证可正常开机并开相机） |
+| AOSP 合并基线 | `android15-6.6-lts` @ `75935bb82f02`（Linux 6.6.163，本地合并提交 `352dea56ca96`） |
+| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.163`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
+| SuSFS | **v2.4.0**（`f98f082`）+ `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`） |
+| BakaSU | **`ed3c9830`**（`v4.2.0-rc3`，Version Code **35306**） |
+| 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
-主分支 `bsp-rodin-v-oss-bp` 固定为实测稳定的组合：
-**6.6.144 + SuSFS v2.4.0 + BakaSU `8b98ae91`（35304）**。
+主分支 `bsp-rodin-v-oss-bp` 当前为实机验证组合：
+**6.6.163（`mkp` 装载跳过）+ SuSFS v2.4.0 + BakaSU `ed3c9830`（35306）**。
 
-2026-12-01 已经用实机把死机回归的归因定死：**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更，
-SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/root 组件 + 稳定的内核基线」
-这个组合是可以同时成立的，不必为了新 SuSFS 去追 LTS。
+2026-12-07 已把 2026-11-27 起跟踪的整机死机回归闭环：元凶是**厂商 `mkp.ko` 在 6.6.162+
+与本树布局错配**（见 §9.7），与 SuSFS v2.4.0、BakaSU 均无关系。修复提交 `90a99d59242f` 之后，
+「最新 LTS + 最新隐藏/root 组件」可以同时成立。
 
 ## 2. 调度 backport 清单
 
@@ -73,8 +73,9 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
   没有帧率、调度延迟或频率驻留的 A/B 对照，因此**不得对外宣称性能提升**。
 - Root 管理器识别、模块加载、长期功耗与待机电流尚待确认。
 
-该构建的类型基线已固化到 `docs/abi-baseline.json`（10783 个类型），
-作为后续所有构建的 ABI 对照基准。
+该构建的类型基线曾固化到 `docs/abi-baseline.json`（10783 个类型），
+作为后续所有构建的 ABI 对照基准；2026-12-07 已按 6.6.163 的实机验证构建重新固化
+（10813 个类型，`origin = 6.6.163-403Forbidden-g28713455fa9d`，见 §1）。
 
 ### 2.3 已回退（详见 PATCH-AUDIT）
 
@@ -109,9 +110,9 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
 
 | 项 | 值 |
 |---|---|
-| 内核模块 | BakaSU（ReSukiSU 分支），commit `8b98ae91`（`KSU_LOCAL_VERSION = 4604`） |
-| 版本号 | **35304**（`KSU_VERSION = 30000 + 4604 + 700`），UAPI 6 |
-| SuSFS | **2.4.0**（`f98f082`，**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)） |
+| 内核模块 | BakaSU（ReSukiSU 分支），commit `ed3c9830`（`KSU_LOCAL_VERSION = 4606`） |
+| 版本号 | **35306**（`KSU_VERSION = 30000 + 4606 + 700`），UAPI 6 |
+| SuSFS | **2.4.0**（`f98f082`，**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)），含 `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`，见 §9.7） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
@@ -142,6 +143,8 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
 | `sync-resukisu.yml` | 仅手动 `workflow_dispatch`（定时 `53 18 * * *` 已暂停） | 同步 BakaSU 并保持兼容修复 |
 | `build-kernel.yml` | 手动 `workflow_dispatch` + `workflow_run`（定时 `19 19 * * *` 已暂停） | 构建、打包、发 Release |
 
+> **2026-12-07 状态更新**：`6.6.162+` 的相机死机根因已定位为厂商 `mkp.ko` 并在 `90a99d59242f` 中修复，主分支已推进到 `6.6.163`（见 §1 / §9.7）。三个工作流的 `schedule` 仍保持**注释停用**（避免夜间自动合并/自动发包越过人工验证流程），手动 `workflow_dispatch` 与本地构建发布不受影响。
+
 > **2026-11-27 定时调度暂停说明**：因 `6.6.162 + SuSFS v2.4.0 + BakaSU 57b2db60` 升级批次触发整机死机/看门狗复位（见 §9.7），已将实验历史另存到 `exp/6.6.162-susfs24` 并将主分支回退到稳定 `6.6.144`（`7a6714fea2d9`）。三个工作流的 `schedule` 均已暂停，防止夜间自动合并 `6.6.162+`、拉取不匹配 SuSFS v2.3.0 的新版 BakaSU 或自动发包；手动 `workflow_dispatch` 仍可用。
 
 > **2026-11-24 定时调度修复**：三个工作流自 2026-11-09 起 `schedule` 静默停摆（状态仍显示 `active`，手动 `workflow_dispatch` 正常），与 11-08 `sync-resukisu.yml` 解析失败及 11-09 18:07–19:20 UTC GitHub Actions 核心数据库迁移故障窗口完全重合。已将三个 `cron` 改为非整点奇数分钟并推送到默认分支，同时通过 GitHub API 执行 `disable` → `enable` 强制重新注册定时调度。
@@ -149,7 +152,7 @@ SuSFS v2.4.0 与 BakaSU 均无责**（见 §9.7）。因此「最新的隐藏/ro
 **管理器版本锁定**：CI 只打包与内核模块**同一提交**的官方 manager APK，
 避免版本错配。伪装版仅在当次上游构建提供时附带。
 
-Release 命名：`v6.6.144-<BUILD_USER>-g<short-sha>-<YYYYMMDD-HHMM>`
+Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>`（当前主分支为 `v6.6.163-403Forbidden-g28713455fa9d`）
 
 ## 7. 构建
 
@@ -334,11 +337,45 @@ adb shell su -c 'dmesg | grep "keeping MGLRU"'
 关闭标准机制。遇到异常行为时，应比对 init.rc 的写入与本内核实际提供的
 sysfs 节点。
 
-## 9.7 整机死机回归的最终归因（2026-11-27 发现，2026-12-01 定位完毕）
+## 9.7 整机死机回归（2026-11-27 发现，2026-12-07 **RESOLVED**）
 
-### 结论先行
+### ✅ RESOLVED（2026-12-07）：根因是厂商 `mkp.ko`，修复在 `90a99d59242f`
 
-**元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更。SuSFS v2.4.0 与 BakaSU 均无责。**
+**真正根因不是 LTS 代码本身，而是被 LTS 变更间接影响的厂商闭源模块错配。**
+
+`mkp.ko`（`vendor_boot` 里的 MediaTek Kernel Patch Protection）内嵌的是按**原厂内核**编译的
+fixmap 窗口常量（它把这个窗口交给 GenieZone hypervisor，用来区分“合法内核写入”与“篡改”）。
+从 6.6.162 起这些常量与本树不再匹配，模块于是对着**并不存在的内存布局**布防：
+
+```
+mkp.ko 用错误常量布防
+  -> swapper_pg_dir[259]（覆盖 vmalloc 顶部）被写成物理地址字段为 2^39 的描述符
+  -> 首个大 vmalloc 使用者 CamX 在 ffffffffc0000000 触发 level-0 转换错误
+  -> 安全侧惩罚：dabt to EL1，FAR = 0xfedcba9876543210
+  -> MTK AP watchdog 硬复位整机
+```
+
+这与现场特征完全吸合：启动相机（CamX 首次大量占用 vmalloc）后 20–40 秒必死、swap 暴涨、
+无 oops / pstore（不是内核 panic，而是被安全侧/看门狗杀）。
+
+**为什么之前四点对照指向 LTS**：前四个数据点都在 6.6.144（原厂 fixmap 常量仍然对得上）与
+6.6.162/163（常量对不上）之间切换，自然表现为“LTS 变则死、不变则活”；而 SuSFS / BakaSU
+的 A/B 都验证无责，那一半结论是对的。
+
+**修复**：`90a99d59242f`（`kernel/module/main.c`）在 `early_mod_check()` 后把 `mkp` 当作
+“已内建模块”跳过，`insmod` 仍返回成功（原厂首阶段装载器遇到任何失败都会中止整张列表），
+日志按模块打印准确原因。该 blob 的常量无法从内核侧修正；而 MKP 的设计目的就是杀死
+text/rodata 被改动的内核，本树本来就刻意改动这些区域，因此唯一正确的策略是**不运行它**。
+上游同源分析：[`omajili-manbu/Xiaomi_Rodin_Kernel_Enhance#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17)。
+
+**实机验证**（rodin，2026-12-07）：`6.6.163-403Forbidden-g28713455fa9d` 正常开机，
+相机长时间使用不再卡死；ABI 基线刷新为 10813 个类型且 `scripts/abi-guard.py` 报告 0 差异。
+
+### 历史结论（2026-12-01，方向对一半）
+
+**当时结论是「元凶是 LTS `6.6.144 → 6.6.162/163` 这次变更。SuSFS v2.4.0 与 BakaSU 均无责。」**
+——“SuSFS / BakaSU 无责”这一半成立并保留；但“LTS 代码本身有 bug”这一半已被上面的修复推翻：
+LTS 变更只是**触发器**。以下数据点与排查过程保留作为历史记录。
 
 ### 数据点（全部为实机结果）
 
@@ -446,6 +483,9 @@ PermissionController 每次启动必中（07:22 / 07:24 / 07:26 / 07:53 / 09:18 
 （第四个数据点已证明），仍建议在方便时以独立补丁形式修复或上报上游。
 
 ### 若将来要重新追 LTS（入口，按需重启）
+
+> **已被上文 RESOLVED 取代**：本次死机已证明与 LTS 代码无关，无需再二分。
+> 下列内容仅在**再次**出现无法用厂商模块解释的 LTS 回归时复用。
 
 1. 分支 `exp/6.6.163-detect1` 存有 **D1 内核**：T1 基线 + 仅锁死检测器
    （`HARDLOCKUP_DETECTOR` buddy 变体、`BOOTPARAM_*_PANIC`、屏蔽 `nosoftlockup`、

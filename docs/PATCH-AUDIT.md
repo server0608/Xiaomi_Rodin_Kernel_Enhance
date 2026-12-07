@@ -362,3 +362,54 @@ definition {
 会撑大冻结 ABI 类型（`task_struct`、`perf_event`、`module`、`spinlock_t`、`mutex`），
 永久禁止开启。
 
+---
+
+## 6.6.163 LTS 升级批次（2026-12-07 合入主分支）
+
+> 本批次的结论**取代**上面「2026-12-01 结论：`android15-6.6-lts` 6.6.162 及以后不可用于本机」
+> 一节：当次归因（「元凶是 LTS 变更」）方向正确，但真正的原因是 LTS 变更**间接**触发的
+> 厂商模块错配，见下面第 3 条。历史的四点对照数据保留，不删除。
+
+### 1. `android15-6.6-lts` `75935bb82f02`（Linux 6.6.163）
+
+- 合并提交 `352dea56ca96`（`base 487f6697b069` + `75935bb82f02`），6377 个文件、+198355/−94433。
+- 合并冲突按「保留本仓库增强、取 LTS 新逻辑」原则逐个复核；`kernel/sched/` 的
+  补丁 1–9/11/12/13/16/18/19、`net/sched/sch_fq.c` 补丁 15、BBRv3/FQ 与 MGLRU 硬锁全部保留。
+- ABI：`docs/abi-baseline.json` 重新固化为实机验证构建（`6.6.163-403Forbidden-g28713455fa9d`，
+  10813 个类型），`scripts/abi-guard.py` 对实机包 vmlinux 复核 **0 处非预期差异**；
+  `--use-stg`（AOSP 冻结快照）仅剩 `lib/zstd` 已知的 3 个 `ZSTD_*` 类型差异，与 6.6.144 时一致。
+
+### 2. `net/ipv4/tcp_bbr3_compat.h`：适配 6.6.163 的 3 参数 `__tcp_send_ack()`
+
+- 提交 `33aae94747ae`。6.6.163 把 `__tcp_send_ack(struct sock *, u32 reason)` 改成
+  `__tcp_send_ack(struct sock *, u32 reason, u32 priority)`（内核对 ACK 的 TSQ 记账）。
+- BBRv3 兼容层是**自带的一份 TCP 栈**，只改调用点会破坏 TSQ 记账，因此适配到新原型并
+  传入 BBRv3 自己的优先级语义；不改任何结构体布局或导出符号，ABI 未变。
+- 审计结论：**合入**。影响面仅 `tcp_bbr3_compat.h`，`tcp_bbr3` 仍是默认拥塞控制。
+
+### 3. `kernel/module/main.c`：装载期跳过厂商 `mkp`（根因，issue #17）
+
+- 提交 `90a99d59242f`。这一条是 `6.6.162+`「开相机 20–40 秒整机卡死」的**真正根因与修复**。
+- 归因链：`mkp.ko`（MediaTek Kernel Patch Protection，闭源）内嵌**原厂内核**的 fixmap
+  窗口常量 → 从 6.6.162 起与本树不匹配 → 把 `swapper_pg_dir[259]` 写成物理地址字段为
+  `2^39` 的描述符 → 首个大 vmalloc 使用者 CamX 在 `ffffffffc0000000` 触发 level-0 转换错误
+  → 安全侧以 `FAR 0xfedcba9876543210` 的 dabt 复位整机。
+- 上游同源分析：[`omajili-manbu/Xiaomi_Rodin_Kernel_Enhance#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17)；
+  该 blob 的常量无法从内核侧修正，且 MKP 的设计目的正是杀死 text/rodata 被改动的内核，
+  而本树本来就刻意改动这些区域，所以唯一正确的策略是**不运行它**。
+- 实现：把原来的 `rodin_skip_builtin_module()` 改写为返回跳过原因字符串的
+  `rodin_skip_module_reason()`，`zram`/`zsmalloc`（已内建）与 `mkp` 在 `early_mod_check()`
+  之后以 `err == 0` 直接 `goto free_copy`。**`insmod` 依然返回成功**
+  （原厂首阶段装载器遇到任何失败都会中止整张装载列表），日志按模块给出准确原因。
+- 审计结论：**合入**。仅 `kernel/module/main.c`，不改导出符号与结构体布局，ABI 未变。
+  实机验证：跳过 `mkp` → 相机稳定、`6.6.163` 正常开机。
+
+### 4. BakaSU 同步至 `ed3c9830`（`v4.2.0-rc3`，Version Code 35306）
+
+- 提交 `28713455fa9d`。`kernel/` 与 `uapi/` 与上一版（`8b98ae91`）**逐字节一致**，
+  两次提交之间只动了用户空间（`ksud` 的 susfs 链接回退、管理器 ProgressiveBlur）。
+- 版本钉死：`KSU_LOCAL_VERSION = 4606`，`KSU_VERSION = 30000 + 4606 + 700 = 35306`，
+  `KSU_COMMIT_SHA = ed3c9830`，`KSU_TAG_NAME = v4.2.0-rc3`；`-DKSU_NO_PREINIT` 重新落到
+  `tools/code_generation/code_generation.mk`，`.github/scripts/ksu_susfs_compat.py` 通过。
+- SuSFS 侧沿用 v2.4.0 并保留 `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`）。
+- 审计结论：**合入**。

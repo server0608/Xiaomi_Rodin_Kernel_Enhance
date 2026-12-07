@@ -1,6 +1,6 @@
 # Xiaomi Rodin Kernel Enhance
 
-[![Kernel](https://img.shields.io/badge/kernel-6.6.144_LTS-blue)](https://kernel.org)
+[![Kernel](https://img.shields.io/badge/kernel-6.6.163_LTS-blue)](https://kernel.org)
 [![Base](https://img.shields.io/badge/base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
 [![Root](https://img.shields.io/badge/Root-BakaSU-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS-green)](https://gitlab.com/simonpunk/susfs4ksu)
@@ -39,20 +39,21 @@ An enhanced Android kernel for Xiaomi **rodin** devices, built on top of Xiaomi'
 
 ### Stability & Fixes
 - Fixed probabilistic boot hang and restored vendor module compatibility
+- **Fixed the `6.6.162+` Camera hard-freeze**: the vendor `mkp.ko` (MediaTek Kernel Patch Protection) is now skipped at load time; root cause and evidence below in "Current Status & Recent Updates"
 - Backported upstream fixes on top of Xiaomi's official kernel
 
 The tuning philosophy is **balancing performance and battery life** — all gains come from compile-time optimizations, an up-to-date kernel, updated algorithms, and bug fixes on top of Xiaomi's official kernel, with no aggressive tweaks biased toward either side.
 
 ## Current Status & Recent Updates
 
-- **Kernel Version**: Linux 6.6.144 (Android 15 GKI)
+- **Kernel Version**: Linux 6.6.163 (Android 15 GKI)
 - **Target Platform**: Xiaomi Rodin / MT6897 (Dimensity 8400 Ultra)
-- **Source Baseline**: Stable baseline `7a6714fea2d9` (ACK merge point `1c39bb5f635a`; kernel tree matches `fc96916230e9`, verified 36h+ stable on hardware)
-- **Root Component**: BakaSU `8b98ae91`, Version Code **35304**, UAPI **6**, paired with SuSFS **`v2.4.0`**; use the official manager from the matching commit.
-- **LTS Freeze (root-caused 2026-12-01)**: AOSP LTS `6.6.162` and later hard-freeze this device 20–40s after Camera launch, ending in an MTK AP watchdog reset. A four-point on-device comparison pins the cause on the **LTS `6.6.144 → 6.6.162/163` change; SuSFS v2.4.0 and BakaSU are both exonerated** (`6.6.144 + SuSFS v2.4.0 + BakaSU 6a9851e0` is verified clean). The main branch therefore stays on **6.6.144**, with the `6.6.162/6.6.163` history preserved on experimental branches; see [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
+- **Source Baseline**: AOSP `android15-6.6-lts` @ `75935bb82f02` (Linux 6.6.163, local merge commit `352dea56ca96`)
+- **Root Component**: BakaSU `ed3c9830`, Version Code **35306**, UAPI **6**, paired with SuSFS **`v2.4.0`** (including the `SUS_TYPE_HLIST` fix); use the official manager from the matching commit.
+- **Camera hard-freeze fixed (2026-12-07)**: the regression where launching Camera hard-froze the whole device within 20–40s (ending in an MTK AP watchdog reset) traces back to the vendor **`mkp.ko`** (MediaTek Kernel Patch Protection). This closed-source blob bakes in the stock kernel's fixmap window constants; from `6.6.162` on they no longer match this tree, so it writes a descriptor with `2^39` in the physical-address field of `swapper_pg_dir[259]`. The first big vmalloc user, CamX, then takes a level-0 translation fault at `ffffffffc0000000`, and the secure side punishes with a dabt to EL1 at `FAR 0xfedcba9876543210`. Fixed in `90a99d59242f`: `kernel/module/main.c` now skips `mkp` at load time and still answers `insmod` with success so the stock first-stage loader keeps working. Matching upstream analysis: [`omajili-manbu/Xiaomi_Rodin_Kernel_Enhance#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17). Verified on device: skipping `mkp` keeps Camera stable and `6.6.163` boots normally; the investigation history is in [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
 - **Network Stack Optimization**: Kernel-level hard-lock for **BBRv3** TCP congestion control and **FQ** packet scheduler, preventing Android userspace overrides and ensuring system-wide activation
 - **Memory Reclaim Protection**: Kernel-level hard-lock for **MGLRU** core reclaim to prevent userspace `init.rc` scripts from disabling it
-- **ABI Protection**: `scripts/abi-guard.py` compares the size of all 10783 frozen ABI types after every build and rejects any struct layout change. Prebuilt vendor modules are compiled against that layout, and the kernel does not refuse a module whose symbol CRCs mismatch, so this check is mandatory before flashing.
+- **ABI Protection**: `scripts/abi-guard.py` compares the size of all 10813 frozen ABI types after every build and rejects any struct layout change. Prebuilt vendor modules are compiled against that layout, and the kernel does not refuse a module whose symbol CRCs mismatch, so this check is mandatory before flashing.
 
 ### Included Upstream Backports
 
@@ -103,9 +104,9 @@ its benefit, because prebuilt vendor modules are compiled against that layout.
 
 ## Branches
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — main stable branch (currently pinned to hardware-verified **6.6.144 + BakaSU `7b65bde0` + SuSFS `v2.3.0`**)
-- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) — quarantined branch preserving the `6.6.162/6.6.163` history (**Camera hard freeze; not for daily use**)
-- [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — diagnostic branch (6.6.163 base + lockup detectors only) for capturing the LTS freeze stack later
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — main stable branch (hardware-verified **6.6.163 + `mkp` load-skip + BakaSU `ed3c9830` (35306) + SuSFS `v2.4.0`**)
+- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) — quarantined branch preserving the `6.6.162` history and the freeze investigation (kept for reference only; the root cause is fixed and merged into the main branch)
+- [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — diagnostic branch (6.6.163 base + lockup detectors only) used to capture that freeze stack; superseded by the `mkp` fix
 
 ## Roadmap
 
