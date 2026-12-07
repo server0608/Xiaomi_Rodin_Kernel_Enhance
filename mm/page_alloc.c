@@ -4514,9 +4514,9 @@ static inline struct page *
 __alloc_pages_slowpath(gfp_t gfp_mask, unsigned int order,
 						struct alloc_context *ac)
 {
-	bool can_direct_reclaim = gfp_mask & __GFP_DIRECT_RECLAIM;
-	bool can_compact = gfp_compaction_allowed(gfp_mask);
 	const bool costly_order = order > PAGE_ALLOC_COSTLY_ORDER;
+	bool can_direct_reclaim;
+	bool can_compact;
 	struct page *page = NULL;
 	unsigned int alloc_flags;
 	unsigned long did_some_progress = 0;
@@ -4535,6 +4535,18 @@ __alloc_pages_slowpath(gfp_t gfp_mask, unsigned int order,
 	u64 stime = 0;
 
 	trace_android_vh_alloc_pages_slowpath_start(&stime);
+
+	/*
+	 * Costly __GFP_NORETRY callers have a cheap fallback, so don't stall
+	 * them in reclaim or compaction. __GFP_THISNODE callers are exempt.
+	 */
+	if (costly_order && (gfp_mask & __GFP_NORETRY) &&
+	    !(gfp_mask & __GFP_THISNODE))
+		gfp_mask &= ~__GFP_DIRECT_RECLAIM;
+
+	can_direct_reclaim = gfp_mask & __GFP_DIRECT_RECLAIM;
+	can_compact = gfp_compaction_allowed(gfp_mask);
+
 restart:
 	compaction_retries = 0;
 	no_progress_loops = 0;
