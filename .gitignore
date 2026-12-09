@@ -172,3 +172,16 @@ sphinx_*/
 # Local build helper (keep local only)
 /gen-rodin-config.sh
 out/
+
+# Pipeline metadata (tracked on purpose, see below).
+# The generic `.*` rule above would hide these, but they record which upstream
+# commit the vendored SuSFS / NoMount code came from: .github/workflows/sync-*.yml
+# diff against them and scripts/ci-guard.py validates them, so they MUST be
+# tracked or every sync would restart from scratch.
+!fs/.susfs-upstream-sha
+!fs/nomount/.upstream-meta
+#
+# Same trap for the CI itself: `.*` hides the .github directory, so a NEW
+# workflow file would be silently skipped by `git add -A` and never run. Keep the
+# directory visible (already-tracked files are unaffected either way).
+!.github/
