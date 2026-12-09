@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# NoMount Path Redirection Subsystem
+#
+# Vendored from maxsteeel/nomount (tag v2.3.1, commit 6849f00).
+# Kept without a `default y` on purpose: the enabled/disabled state of this
+# subsystem is controlled explicitly by arch/arm64/configs/gki_defconfig.
+
+config NOMOUNT
+	tristate "NoMount Path Redirection Subsystem"
+	select KEYS
+	help
+	  NoMount allows path redirection and virtual file injection
+	  without mounting filesystems. Useful for systemless modifications.
+
+	  Say N here unless you know what you are doing. The userspace
+	  companion (the NoMount metamodule) is required to actually use it.
