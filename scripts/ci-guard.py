@@ -15,7 +15,9 @@ mandatory gate in front of those steps.
       the BakaSU code generator and ``fs/Makefile``, preinit runner disabled);
   2. ``arch/arm64/configs/gki_defconfig`` still enables the required options and
      still leaves every debug/lockdep option off;
-  3. repo/compat integrity: ``README.md`` == ``README.zh-CN.md``,
+  3. the vendored NoMount subsystem is present and wired in
+     (``fs/nomount/nomount.c``, ``fs/Makefile``, ``fs/Kconfig``);
+  4. repo/compat integrity: ``README.md`` == ``README.zh-CN.md``,
      ``.github/scripts/ksu_susfs_compat.py --root .`` and
      ``scripts/check-workflows.py`` both pass.
 
@@ -30,7 +32,10 @@ Image.lz4`` and before packaging/uploading/publishing)
      (``Image`` @ 0x38 == ``ARMd``, ``Image.lz4`` @ 0 == ``02214c18`` LZ4 legacy);
   3. the ``vmlinux`` really contains the Rodin module-skip strings, proving the
      patch was compiled in and not lost to a botched merge;
-  4. the frozen GKI ABI still matches (``scripts/abi-guard.py --use-stg``).
+  4. the ``vmlinux`` really contains the NoMount subsystem (its init/error
+     printk literals), proving CONFIG_NOMOUNT linked in and did not silently
+     stay out of the image;
+  5. the frozen GKI ABI still matches (``scripts/abi-guard.py --use-stg``).
 
 Usage:
     scripts/ci-guard.py --pre-build
@@ -68,6 +73,9 @@ REQUIRED_CONFIG = (
     "CONFIG_MODULE_FORCE_LOAD",
     "CONFIG_KSU",
     "CONFIG_KSU_SUSFS",
+    # NoMount path-redirection subsystem (vendored fs/nomount/), the module
+    # side of the NoMount metamodule.
+    "CONFIG_NOMOUNT",
 )
 
 # Any of these enabled (=y or =m) changes struct layout / adds instrumentation
@@ -101,6 +109,14 @@ IMAGE_LZ4_MAGIC = (0x00, b"\x02\x21\x4c\x18")  # LZ4 legacy 0x184C2102, LE
 
 MKP_STRING = "stock KPP blob, not run on this tree"
 SKIP_LOAD_STRING = "module %s: %s, skipping load"
+
+# Literals printed by fs/nomount/nomount.c (nm_info/nm_err prefix the message
+# with "NoMount: "). If these are missing from vmlinux, nomount_init() was
+# never linked in - the metamodule would then find no key type to talk to.
+NOMOUNT_STRINGS = (
+    "NoMount: [ERROR] Failed to register key type",
+    "NoMount: Loaded successfully",
+)
 
 PREINIT_MK = "drivers/kernelsu/tools/code_generation/code_generation.mk"
 
@@ -337,12 +353,52 @@ def check_workflows(root: Path) -> Result:
     return result
 
 
+def check_nomount_wiring(root: Path) -> Result:
+    """fs/nomount/ must be vendored and reachable from fs/Makefile + fs/Kconfig."""
+    result = Result("NoMount subsystem vendored and wired (fs/nomount)")
+
+    for rel in ("fs/nomount/nomount.c", "fs/nomount/nomount.h", "fs/nomount/Kconfig"):
+        if not (root / rel).is_file():
+            result.fail(f"missing {rel} - NoMount was not vendored")
+
+    kconfig = read_text(root / "fs/nomount/Kconfig")
+    if kconfig is None:
+        result.fail("cannot read fs/nomount/Kconfig")
+    else:
+        if not re.search(r"^config\s+NOMOUNT$", kconfig, re.M):
+            result.fail("fs/nomount/Kconfig defines no `config NOMOUNT`")
+        if "select KEYS" not in kconfig:
+            result.fail("fs/nomount/Kconfig lost `select KEYS` - key type cannot register")
+        if re.search(r"^\s+default\s+y\s*$", kconfig, re.M):
+            result.fail(
+                "fs/nomount/Kconfig has `default y` again - "
+                "gki_defconfig must be the only switch for CONFIG_NOMOUNT"
+            )
+
+    makefile = read_text(root / "fs/Makefile")
+    if makefile is None:
+        result.fail("cannot read fs/Makefile")
+    elif not re.search(r"obj-\$\(CONFIG_NOMOUNT\)\s*\+=\s*nomount/", makefile):
+        result.fail("fs/Makefile does not build nomount/ (obj-$(CONFIG_NOMOUNT))")
+
+    fs_kconfig = read_text(root / "fs/Kconfig")
+    if fs_kconfig is None:
+        result.fail("cannot read fs/Kconfig")
+    elif 'source "fs/nomount/Kconfig"' not in fs_kconfig:
+        result.fail('fs/Kconfig does not source "fs/nomount/Kconfig" - option is invisible')
+
+    if result.ok:
+        result.note("fs/nomount/{nomount.c,nomount.h,Kconfig} present, Makefile + Kconfig wired")
+    return result
+
+
 def pre_build_checks(root: Path) -> list[Result]:
     return [
         check_module_skip(root),
         check_susfs_type_value(root),
         check_no_preinit(root),
         check_config(root / "arch/arm64/configs/gki_defconfig", "gki_defconfig"),
+        check_nomount_wiring(root),
         check_readme_parity(root),
         check_compat(root),
         check_workflows(root),
@@ -411,6 +467,24 @@ def check_vmlinux_strings(build_dir: Path) -> Result:
     return result
 
 
+def check_vmlinux_nomount(build_dir: Path) -> Result:
+    """The NoMount subsystem itself must be linked into vmlinux."""
+    result = Result("vmlinux contains the NoMount subsystem")
+    vmlinux = build_dir / "vmlinux"
+    if not vmlinux.is_file():
+        result.fail(f"missing vmlinux: {vmlinux}")
+        return result
+    for needle in NOMOUNT_STRINGS:
+        if file_contains(vmlinux, needle.encode()):
+            result.note(f"found {needle!r}")
+        else:
+            result.fail(
+                f"{needle!r} not linked into vmlinux - "
+                "CONFIG_NOMOUNT did not take effect"
+            )
+    return result
+
+
 def check_abi(root: Path, build_dir: Path) -> Result:
     """Run the frozen-GKI-ABI guard against the freshly built vmlinux."""
     result = Result("frozen GKI ABI (scripts/abi-guard.py --use-stg)")
@@ -471,6 +545,7 @@ def post_build_checks(root: Path, build_dir: Path) -> list[Result]:
         check_config(build_dir / ".config", f"built .config in {build_dir.name}"),
         check_image_magic(build_dir),
         check_vmlinux_strings(build_dir),
+        check_vmlinux_nomount(build_dir),
         check_abi(root, build_dir),
     ]
 
