@@ -1,65 +1,95 @@
 # Xiaomi Rodin Kernel Enhance
 
-[![Kernel](https://img.shields.io/badge/kernel-6.6.163_LTS-blue)](https://kernel.org)
-[![Base](https://img.shields.io/badge/base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
-[![Root](https://img.shields.io/badge/Root-BakaSU-green)](https://github.com/Baka-SU/BakaSU)
-[![SuSFS](https://img.shields.io/badge/Hiding-SuSFS-green)](https://gitlab.com/simonpunk/susfs4ksu)
-[![License](https://img.shields.io/badge/license-GPL--2.0-lightgrey)](LICENSES)
+[![Kernel](https://img.shields.io/badge/Kernel-6.6.164_LTS-blue)](https://kernel.org)
+[![Base](https://img.shields.io/badge/Base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
+[![Root](https://img.shields.io/badge/Root-BakaSU_35306-green)](https://github.com/Baka-SU/BakaSU)
+[![SuSFS](https://img.shields.io/badge/Hiding-SuSFS_v2.4.0-green)](https://gitlab.com/simonpunk/susfs4ksu)
+[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.3.1-teal)](https://github.com/maxsteeel/nomount)
+[![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey)](LICENSES)
 
 [简体中文](README.md) | English
 
-An enhanced Android kernel for Xiaomi **rodin** devices, built on top of Xiaomi's released [`bsp-rodin-v-oss`](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss) kernel source (AOSP `android15-6.6` GKI / MediaTek) and kept in sync with the latest **6.6 LTS**.
+An enhanced Android GKI kernel for **Xiaomi Rodin** (Redmi Turbo 4 / POCO X7 Pro, MT6897 / Dimensity 8400 Ultra). Built on top of Xiaomi's released [`bsp-rodin-v-oss`](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss) source (AOSP `android15-6.6`), continuously tracking the latest **Linux 6.6 LTS** while integrating **BakaSU**, **SuSFS v2.4.0**, and the built-in **NoMount** zero-mount VFS driver.
 
-> **Note:** This project is forked and modified from [omajili-manbu/Xiaomi_Rodin_Kernel_Enhance](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance). Many thanks to the original author for the initial work!
+> **Attribution:** Forked and evolved from [omajili-manbu/Xiaomi_Rodin_Kernel_Enhance](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance). Huge thanks to the original author for the groundwork and root-cause analysis.
+
+---
 
 ## Highlights
 
-### Root & Hiding
-- **BakaSU** (formerly ReSukiSU) built-in, integrated from [`Baka-SU/BakaSU` (`main`)](https://github.com/Baka-SU/BakaSU/tree/main)
-- **SuSFS v2.4.0** built-in, integrated from **upstream** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) (`f98f082`); this repo's extra SELinux hiding patches (`55_selinux_hook_hide_susfs_artifacts`, `56_selinuxfs_hide_sensitive_av`) come from [`omajili-manbu/susfs4ksu` (`gki-android15-6.6-mod`)](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod)
-- Able to hide suspicious SELinux contexts/rules from apps, tied to the SuSFS AVC log spoofing switch
+### Root, Hiding & Zero-Mount
+- **BakaSU built-in**: synced from [`Baka-SU/BakaSU` (`main`)](https://github.com/Baka-SU/BakaSU/tree/main) with full `metamodule=true` support, paired with the exact matching official manager APK in every Release.
+- **SuSFS v2.4.0 built-in**: synced from upstream [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) (`gki-android15-6.6`), including isolated-process (`uid >= 90000`) path-hiding fixes, upstream `SUS_TYPE_HLIST` context fixes, optimized `selinux_hide` hashing, and build-time symbol hiding — plus SELinux artifact-hiding enhancements (`55` / `56`, tied to the AVC spoof toggle) from [`omajili-manbu/susfs4ksu`](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod).
+- **NoMount driver built-in (`CONFIG_NOMOUNT=y`)**: vendored from [`maxsteeel/nomount`](https://github.com/maxsteeel/nomount). Redirects VFS paths at runtime **without creating `overlay`, `tmpfs`, or bind mounts**, needs no LKM, and modifies zero frozen GKI structs. Pair directly with the bundled `NoMount` metamodule zip from Releases.
 
 ### Brick Protection
-- **Baseband-guard (BBG)** LSM: blocks unauthorized writes to critical partitions/device nodes at the kernel level ([vc-teahouse/Baseband-guard](https://github.com/vc-teahouse/Baseband-guard), allowlist adjusted for rodin)
+- **Baseband-guard (BBG) LSM**: blocks unauthorized writes to critical partitions and device nodes at the kernel level ([vc-teahouse/Baseband-guard](https://github.com/vc-teahouse/Baseband-guard), allowlist tuned for `rodin`).
 
-### Performance
-- Cortex-A725 compiler tuning (clang 19+)
-- **ThinLTO** link-time optimization
-- **AutoFDO** link-time optimization guided by real-world profiles (clang 17+)
-- **BBRv3** as the default TCP congestion control, with **fq** as the companion queueing discipline
-- **ZSTD** upgraded to v1.5.7
-- ZRAM built-in with a full compression algorithm set, default LZ4
-- **Enhanced I/O Schedulers**: built-in **Kyber** (low-latency queue depth auto-tuning for fast UFS storage) and **BFQ** (hierarchical cgroup scheduling) to eliminate UI stuttering during heavy background I/O
-- **Socket & Network Diagnostics**: complete in-kernel TCP/UDP/RAW socket diagnostics for smoother loopback and local proxy traffic
-- **RCU Lazy Power Savings Enabled by Default**: batch and delay non-urgent RCU callbacks to reduce spurious CPU wakeups from low-power idle states, boosting screen-off standby battery life
-- **EROFS High-Priority Multithreaded Decompression**: per-CPU high-priority decompression workers enabled with LZMA/DEFLATE support for faster app cold-starts
-- **Stripped Redundant Kernel Debug Overhead**: disabled heavy page-owner tracking to reduce memory allocation stalls and standby power draw
-- **Foreground I/O Latency Protection & WBT**: enabled `BLK_CGROUP_IOLATENCY` and `BLK_WBT_MQ` to prioritize foreground interactive/gaming I/O and prevent writeback storms from starving read requests
-- **DAMON Physical Memory Monitoring & LRU Sorting**: enabled `DAMON_PADDR`, `DAMON_RECLAIM`, and `DAMON_LRU_SORT` to proactively protect active working sets and reclaim cold pages, boosting multitasking retention
+### Performance & Efficiency
+Tuning aims for a **balanced blend of responsiveness and battery life** — gains come from modern kernel algorithms, compile-time optimizations, and targeted bug fixes rather than fragile aggressive tweaks:
+- **Compiler optimizations**: Cortex-A725 tuning (Clang 19+), **ThinLTO**, and **AutoFDO**.
+- **Hard-locked network stack**: **BBRv3** congestion control + **FQ** packet scheduler locked in-kernel against Android userspace overrides, plus full TCP/UDP/RAW socket diagnostics for smooth loopback and local proxy traffic.
+- **Memory & storage tuning**:
+  - **MGLRU** hard-locked in-kernel so `init.rc` scripts cannot disable it, complemented by **DAMON** (`DAMON_PADDR` / `DAMON_RECLAIM` / `DAMON_LRU_SORT`) for proactive hot/cold page management;
+  - **ZSTD v1.5.7** and built-in **ZRAM** with the full compressor set (LZ4 default);
+  - **EROFS high-priority multithreaded decompression** (LZMA / DEFLATE) for faster app cold starts;
+  - Built-in **Kyber** and **BFQ** I/O schedulers with `BLK_CGROUP_IOLATENCY` and `BLK_WBT_MQ` to keep foreground I/O responsive under heavy background writes.
+- **Standby efficiency**: **RCU Lazy** enabled by default to batch non-urgent callbacks and cut idle CPU wakeups; redundant page-owner debug overhead stripped.
 
-### Stability & Fixes
-- Fixed probabilistic boot hang and restored vendor module compatibility
-- **Fixed the `6.6.162+` Camera hard-freeze**: the vendor `mkp.ko` (MediaTek Kernel Patch Protection) is now skipped at load time; root cause and evidence below in "Current Status & Recent Updates"
-- Backported upstream fixes on top of Xiaomi's official kernel
+### Stability Fixes
+- **Fixed the `6.6.162+` Camera hard-freeze**: silently skips loading the stock closed-source `mkp.ko` (MediaTek Kernel Patch Protection) while returning success to `insmod` so vendor first-stage init proceeds normally. That blob embeds stock-kernel fixmap constants that desync on `6.6.162+`, corrupting `swapper_pg_dir[259]` and causing CamX's large `vmalloc` allocation to trigger a translation fault followed by a GenieZone EL1 dabt (`FAR 0xfedcba9876543210`). See upstream analysis in [`omajili-manbu#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17) and full notes in [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
+- Fixed probabilistic boot hangs while keeping binary compatibility with 270+ prebuilt vendor `.ko` modules.
+- Includes 17 individually audited upstream backports across scheduling, memory migration, and networking.
 
-The tuning philosophy is **balancing performance and battery life** — all gains come from compile-time optimizations, an up-to-date kernel, updated algorithms, and bug fixes on top of Xiaomi's official kernel, with no aggressive tweaks biased toward either side.
+---
 
-## Current Status & Recent Updates
+## Current Baseline
 
-- **Kernel Version**: Linux 6.6.163 (Android 15 GKI)
-- **Target Platform**: Xiaomi Rodin / MT6897 (Dimensity 8400 Ultra)
-- **Source Baseline**: AOSP `android15-6.6-lts` @ `75935bb82f02` (Linux 6.6.163, local merge commit `352dea56ca96`)
-- **Root Component**: BakaSU `ed3c9830`, Version Code **35306**, UAPI **6**, paired with SuSFS **`v2.4.0`** (including the `SUS_TYPE_HLIST` fix); use the official manager from the matching commit.
-- **Camera hard-freeze fixed (2026-12-07)**: the regression where launching Camera hard-froze the whole device within 20–40s (ending in an MTK AP watchdog reset) traces back to the vendor **`mkp.ko`** (MediaTek Kernel Patch Protection). This closed-source blob bakes in the stock kernel's fixmap window constants; from `6.6.162` on they no longer match this tree, so it writes a descriptor with `2^39` in the physical-address field of `swapper_pg_dir[259]`. The first big vmalloc user, CamX, then takes a level-0 translation fault at `ffffffffc0000000`, and the secure side punishes with a dabt to EL1 at `FAR 0xfedcba9876543210`. Fixed in `90a99d59242f`: `kernel/module/main.c` now skips `mkp` at load time and still answers `insmod` with success so the stock first-stage loader keeps working. Matching upstream analysis: [`omajili-manbu/Xiaomi_Rodin_Kernel_Enhance#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17). Verified on device: skipping `mkp` keeps Camera stable and `6.6.163` boots normally; the investigation history is in [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
-- **Network Stack Optimization**: Kernel-level hard-lock for **BBRv3** TCP congestion control and **FQ** packet scheduler, preventing Android userspace overrides and ensuring system-wide activation
-- **Memory Reclaim Protection**: Kernel-level hard-lock for **MGLRU** core reclaim to prevent userspace `init.rc` scripts from disabling it
-- **ABI Protection**: `scripts/abi-guard.py` compares the size of all 10813 frozen ABI types after every build and rejects any struct layout change. Prebuilt vendor modules are compiled against that layout, and the kernel does not refuse a module whose symbol CRCs mismatch, so this check is mandatory before flashing.
+| Component | Current Version / Pin | Notes |
+|---|---|---|
+| **Linux Kernel** | **6.6.164 LTS** (AOSP `android15-6.6-lts` @ `807d8c34a74f`) | Includes `mkp`/`zram`/`zsmalloc` load-skip & 17 upstream backports |
+| **Root** | **BakaSU `v4.2.0-rc3`** (`ed3c9830` / Version Code `35306` / UAPI 6) | Use the matching manager APK from the same Release |
+| **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `d04eb3ae`) | Build-time `symbol_hide` + SELinux 55/56 enhancements |
+| **Metamodule** | **NoMount `v2.3.1`** (`6849f00`, built-in driver protocol `v23`) | Zero-mount VFS redirection, no LKM needed |
+| **ABI Guard** | Frozen `.stg` (3,329 types) + local baseline (10,845 types) | Enforced on every build to protect vendor `.ko` layout compatibility |
 
-### Included Upstream Backports
+---
 
-The following 17 backports are included. Validation is documented in the
-respective build and device-test records; a successful build does not imply an
-independent A/B test.
+## Release Bundle & Usage
+
+Each [Release](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/releases) ships a verified 3-asset bundle with SHA-256 checksums:
+
+1. **`Rodin-<version>-AnyKernel3.zip`** — flashable kernel package (containing LZ4-legacy `Image`). Flash via BakaSU, Horizon Kernel Flasher, or custom recovery and reboot.
+2. **`BakaSU_*_<ver>-arm64-v8a-release.apk`** — official BakaSU manager matching the exact kernel build.
+3. **`NoMount-<tag>-release-*.zip`** — companion NoMount metamodule. Install in BakaSU Manager and reboot; its installer automatically detects the built-in kernel driver and skips LKM loading.
+   > *Note: NoMount is optional — if you prefer Hybrid Mount or another metamodule, you can swap freely; the built-in driver stays completely idle with zero overhead when no rules are loaded.*
+
+---
+
+## Automated CI/CD & Quality Gates
+
+Updates run through a **single sequential orchestrator** ([`.github/workflows/nightly-pipeline.yml`](.github/workflows/nightly-pipeline.yml), daily at `02:20` UTC+8 or via manual dispatch), preventing duplicate builds and half-updated Releases:
+
+```text
+sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-kernel (single build at the end)
+```
+
+- **Guarded per-component syncing**:
+  - `sync-android15-6.6-lts`, `sync-resukisu` (BakaSU), and `sync-nomount` abort cleanly without pushing and open a GitHub Issue on any merge conflict, protocol mismatch, or guard failure;
+  - `sync-susfs` auto-advances only when changes stay within `susfs.c`/headers; if any upstream core `.patch` changes, it refuses to overwrite core hooks and opens an Issue for manual review.
+- **Pre-build & post-build hard gates (`scripts/ci-guard.py` + `scripts/abi-guard.py`)**:
+  - **Pre-build**: checks `mkp`/`zram`/`zsmalloc` skip logic, `SUS_TYPE_HLIST`, `-DKSU_NO_PREINIT`, NoMount protocol parity, `gki_defconfig` required/forbidden flags, and workflow contracts;
+  - **Post-build**: verifies generated `.config`, `Image` / `Image.lz4` magics, `vmlinux` symbols, and the **frozen GKI ABI (`--use-stg`)**; any violation blocks Release publication and alerts via Issue.
+- **Smart Release notes**: `scripts/gen-release-notes.py` summarizes real commits since the previous release (optionally AI-polished when API secrets are configured, with automatic fallback to categorized changelogs), while component tables and SHA-256 checksums are always generated deterministically.
+
+---
+
+## Included Upstream Backports
+
+All 17 candidates below were individually audited, minimized, ABI-checked, and hardware-tested (a green build is never treated as an independent A/B benchmark):
+
+<details>
+<summary>Expand all 17 included backports</summary>
 
 **Scheduling (`sched/fair`)**
 - `sched/fair: Fix cpu_util runnable_avg arithmetic`
@@ -88,47 +118,44 @@ independent A/B test.
 **Networking**
 - `net/sched: fq: add overflow bounds to quantum and initial quantum`
 
-Every candidate is audited individually, kept to a minimal diff, built locally,
-checked against the frozen GKI ABI, and only then verified on hardware. A patch
-that changes the layout of a struct in the frozen ABI is rejected regardless of
-its benefit, because prebuilt vendor modules are compiled against that layout.
+</details>
+
+---
 
 ## Supported Devices
 
 | Device | Codename | OS |
 |---|---|---|
-| Redmi Turbo 4 | rodin | HyperOS 3 (Android 16) |
-| POCO X7 Pro | rodin | HyperOS 3 (Android 16) |
+| Redmi Turbo 4 | `rodin` | HyperOS 3 / HyperOS 4 (Android 16 / 17) |
+| POCO X7 Pro | `rodin` | HyperOS 3 / HyperOS 4 (Android 16 / 17) |
 
-> **Note:** Untested on POCO hardware, but it should work — Xiaomi ships the same kernel source for the POCO and Redmi variants. If you run into any issues, feel free to open an issue with logs attached, and I'll try to fix it.
+> **Note:** Primarily tested on Redmi Turbo 4; POCO X7 Pro shares the exact same `rodin` kernel source and should work out of the box. If you hit any issue, please open an issue with `dmesg` / `pstore` logs attached.
 
 ## Branches
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — main stable branch (hardware-verified **6.6.163 + `mkp` load-skip + BakaSU `ed3c9830` (35306) + SuSFS `v2.4.0`**)
-- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) — quarantined branch preserving the `6.6.162` history and the freeze investigation (kept for reference only; the root cause is fixed and merged into the main branch)
-- [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — diagnostic branch (6.6.163 base + lockup detectors only) used to capture that freeze stack; superseded by the `mkp` fix
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (hardware-verified: `6.6.164` + `mkp` skip + BakaSU `35306` + SuSFS `v2.4.0` + NoMount `v2.3.1` + automated CI/CD)
+- [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — archived diagnostic branches preserving the `6.6.162/163` camera-freeze investigation (fixed on main; kept for reference)
 
-## Roadmap
+## Documentation & Support
 
-- HyperOS 4 support is planned
+- Local build guide: [BUILD-GUIDE.md](BUILD-GUIDE.md)
+- Patch audit & project state: [docs/PATCH-AUDIT.md](docs/PATCH-AUDIT.md) · [docs/PROJECT-STATE.md](docs/PROJECT-STATE.md)
+- Prebuilt packages: [Releases](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/releases)
+- Bug reports: open an [Issue](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/issues) with kernel logs attached
 
-## Downloads & Support
-
-- [Some build guides](BUILD-GUIDE.md)
-- Prebuilt images: [Releases](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/releases)
-- Bug reports: open an [issue](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/issues) with kernel logs attached
-- If you like this project, please consider giving it a Star to support me!
+If this project helps you, a Star is always appreciated!
 
 ## Acknowledgements
 
-- [omajili-manbu/Xiaomi_Rodin_Kernel_Enhance](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance) — original repository and enhancement work
-- [MiCode/Xiaomi_Kernel_OpenSource](https://github.com/MiCode/Xiaomi_Kernel_OpenSource) — official rodin kernel source (`bsp-rodin-v-oss`)
-- [ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) / [SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) / [KernelSU](https://github.com/tiann/KernelSU) — root solution
-- [SusFS](https://gitlab.com/simonpunk/susfs4ksu) — root hiding
-- [Baseband-guard](https://github.com/vc-teahouse/Baseband-guard) — brick protection
+- [omajili-manbu/Xiaomi_Rodin_Kernel_Enhance](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance) — original repository and `mkp` root-cause analysis
+- [MiCode/Xiaomi_Kernel_OpenSource](https://github.com/MiCode/Xiaomi_Kernel_OpenSource) — official Xiaomi `bsp-rodin-v-oss` kernel source
+- [BakaSU](https://github.com/Baka-SU/BakaSU) / [ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) / [SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) / [KernelSU](https://github.com/tiann/KernelSU) — root solutions
+- [SuSFS](https://gitlab.com/simonpunk/susfs4ksu) — in-kernel root hiding
+- [NoMount](https://github.com/maxsteeel/nomount) — zero-mount VFS path redirection metamodule
+- [Baseband-guard](https://github.com/vc-teahouse/Baseband-guard) — baseband & partition brick protection
 - [Linux-Patches](https://gitlab.com/xanmod/linux-patches) — BBRv3 patches
-- AOSP `android15-6.6` / upstream Linux 6.6 LTS
+- AOSP `android15-6.6-lts` / upstream Linux 6.6 LTS
 
 ## License
 
-This repository is licensed under **GPL-2.0**, following the Linux kernel and the upstream sources it is based on. See [LICENSES](LICENSES) for details.
+This repository is licensed under **GPL-2.0**, matching the Linux kernel and its upstream sources. See [LICENSES](LICENSES) for details.
