@@ -413,3 +413,94 @@ definition {
   `tools/code_generation/code_generation.mk`，`.github/scripts/ksu_susfs_compat.py` 通过。
 - SuSFS 侧沿用 v2.4.0 并保留 `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`）。
 - 审计结论：**合入**。
+
+---
+
+## 6.6.164 LTS 升级批次（2026-12-09 合入主分支）
+
+> `mkp` 根因修复之后的**第一次常规升级**：LTS + 三个组件同时前进。
+> 全程按 `AGENTS.md` §2.7 的流程走：上游 diff 审计 → 最小改动 → 本地构建 →
+> ABI 校验（基线 + `--use-stg` 双跑）→ 实机验证 → 提交推送。
+
+### 1. `android15-6.6-lts` `807d8c34a74f`（Linux 6.6.164）
+
+- 合并提交 `52adee3dc567`（`bd18f1d06b67` + `807d8c34a74f`），982 个文件、+22310/−6612。
+- 本批内容以驱动与 arm64 勘误为主：`CONFIG_ARM64_ERRATUM_2738461`、
+  `CONFIG_ARM64_WORKAROUND_BROKEN_AMU_CORECNT` 随 6.6.164 进入生成的 `.config`
+  （纯 arm64 代码路径开关，不碰冻结结构体）；ACK 同时新增 Android `wrapfd`
+  子系统（`drivers/android/wrapfd.c` + `CONFIG_ANDROID_WRAPFD`）。
+- ABI：与 6.6.163 实机基线相比共 **12 个类型**大小变化，逐个用 `pahole` 确认变化来自
+  **上游新增字段**、且**全部不在冻结 ABI 内**（`.stg` 里根本没有这些顶层类型）：
+  `acc_dev`、`acc_hid_dev`、`portmaster`（USB gadget/accessory）、
+  `wrap_content`/`wrap_content_dmabuf`/`wrap_content_operations`/`wrap_ctx`
+  （本批新增的 `wrapfd`）、`bpf_cpu_map_entry`、`dm_dev_internal`、`ovl_sb`、
+  `swnode`、`vma_prepare`。例：`wrap_ctx` 新增 `struct list_head event_list`
+  （64 → 80 字节），与本仓库补丁和配置无关。
+- `--use-stg`（AOSP 冻结快照）复核：3329 个类型里仍只剩 `lib/zstd` 的 3 个
+  `ZSTD_*` 已知差异，**无新增冻结 ABI 变化**。
+- 基线按实机验证构建刷新为 `6.6.164-403Forbidden-gf384d135169c`（**10845** 个类型；
+  比 6.6.163 的 10813 多出的是新子系统带来的新类型，不是既有类型改名）。
+- 审计结论：**合入**。实机验证：正常开机、相机正常，用户确认无问题。
+
+### 2. SuSFS 同步至 `d04eb3ae`（v2.4.0 沿用，提交 `284e86dfd09c`）
+
+- 上游 `simonpunk/susfs4ksu` 分支 `gki-android15-6.6` 的 `d04eb3ae`（2026-12-08）。
+  树内 uapi 头 `include/linux/susfs{,_def}.h` 与该提交**逐字节一致**，本次只动内核侧。
+- **`SUS_TYPE_HLIST` 修复已由上游自己完成**（`4f03042`）：把 `u32 type_value` 存进
+  `struct st_susfs_sus_type_hlist` 并在 bucket 遍历里比较。行为与本地的
+  `bf06cb0ce5b4` 等价，**本地补丁因此退场**，`ci-guard.py` 的 SUSFS `type_value`
+  闸门继续通过。
+- `b41077f`「Fix wrong logic for isolated process」：`susfs_is_uid_allowed_for_sus_path()`
+  不再把 `uid >= 90000`（隔离进程）视为允许，`sus_paths` 对隔离进程同样隐藏。
+- `selinux_hide` / AVC 规则优化（`76117ca`）：`susfs_av_rule_hash()` 改为 xor/rol +
+  murmur 收尾、`tclass` 用 `u32`、`SUS_AVD_ALLOWED_HLIST` 18 → 16 桶，且只在判重之后
+  才 `kzalloc`（不再为了立刻释放而做一次 `GFP_ATOMIC` 分配）。
+- **`symbol_hide` 改为编译期实现**（`58c8f25`/`39ca39c`/`e43c3c6`/`cb89482`）：
+  `kernel/kallsyms.c` 撤回运行期 `/proc/kallsyms` 过滤（回到上游 GKI 代码），改由
+  `scripts/kallsyms.c` 的 `--ksu-susfs-symbol-hide` 在构建时按前缀把符号从符号表剔除，
+  `scripts/link-vmlinux.sh` 在 `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y` 时传该参数。
+- 审计结论：**合入**。BakaSU 侧无需改动（它没有该配置的内核侧使用者，且
+  `sucompat`/`ksud_integration` 已用 `current_cred()`，不受上游 sucompat cred 泄漏修复影响）。
+  四个文件均非 ABI（构建工具 / init 文本 / 静态 helper），ABI 双跑 0 处非预期差异。
+
+### 3. NoMount `v2.3.1`（`6849f00`，驱动 `23`）内置（提交 `e4dbac6589f2`）
+
+- 来源 `maxsteeel/nomount` 标签 `v2.3.1`（`dcd77d0`）+ 唯一一个内核侧修复
+  `6849f00`「kernel: resolve virtual backing paths (#129)」：`nm_prepare_rule()` 现在把
+  虚拟 backing inode 解包成它被创建时的 backing 路径，而不是直接拒绝规则，并对
+  backing inode 做 NULL 检查。
+- **ABI 影响为零**：`kernel/src/nomount.h`（`nm_payload`、`NM_CMD_*`、
+  `NOMOUNT_BASE_VERSION "23"`）和整个 `userspace/` 与 `v2.3.1` 逐字节一致，所以
+  v2.3.1 的 metamodule release 继续兼容；驱动只在 VFS 路径解析处注册 hook，
+  **没有改任何结构体、没有改任何导出符号原型**，`--use-stg` 复核无变化。
+- 落地：`fs/nomount/{nomount.c,nomount.h,Kconfig,Makefile,LICENSE}`，`fs/Makefile` 加
+  `obj-$(CONFIG_NOMOUNT)`，`fs/Kconfig` 在 `endmenu` 前 source。`NOMOUNT` 是 tristate
+  且**刻意不带 `default y`**，`arch/arm64/configs/gki_defconfig` 的 `CONFIG_NOMOUNT=y`
+  是唯一真源。
+- 闸门（`f384d135169c`）：`--pre-build` 校验 `fs/nomount/.upstream-meta` 四键齐全且
+  `NOMOUNT_BASE_VERSION` 等于 `fs/nomount/nomount.h` 里的 `#define`；`--post-build`
+  校验实际 `.config` 的 `CONFIG_NOMOUNT=y` 与 `vmlinux` 内的 nomount init/错误字符串，
+  防止补丁在合并中丢失。
+- 审计结论：**合入**。实机验证：`6.6.164 + NoMount v2.3.1` 正常开机，用户确认无问题。
+
+### 4. CI/CD：统一成 6 个工作流的单链流水线（`a59d7659044e`）
+
+- 原来 4 个各自定时、再用 `workflow_run` 串起来的同步会**每夜发 4 个 Release**，其中
+  3 个是「只更新了一个组件」的半成品树。
+- 现在唯一定时入口是 `nightly-pipeline.yml`（02:20 UTC+8）：
+  `sync-lts → sync-bakasu → sync-susfs → sync-nomount → build-and-release`。四段同步
+  严格串行、每段 `if: always()`，最后的 `build-kernel` **最多跑一次**，因此每个 Release
+  都是四个组件的一致快照。
+- `build-kernel.yml` 去掉 `schedule`/`workflow_run`，改为 `workflow_call` +
+  `workflow_dispatch`，一次发布三个资产（AnyKernel3 内核包 + 同一提交的 manager APK +
+  与树内驱动版本匹配的 NoMount metamodule zip），每个文件都给 SHA-256；Release 说明由
+  `scripts/gen-release-notes.py` 生成（可选模型撰写的中文亮点 + 100% 确定性的
+  组件/资产/marker 段，模型不可用时自动降级，永不阻塞发版）。
+- 新增 `sync-susfs.yml`（改动的 `kernel_patches/*.patch` 会停下并开 review issue，
+  不覆盖已合并的树）与 `sync-nomount.yml`（只在 master 的 `NOMOUNT_BASE_VERSION`
+  等于最新已发布标签时跟进，内核永不越过已发布 metamodule 的协议版本）。
+- `scripts/check-workflows.py` 升级为强制这套架构：只有编排器可带 `schedule`，5 个子
+  工作流必须同时有 `workflow_dispatch` + `workflow_call`，同步链必须 `needs` +
+  `if: always()`，构建必须 `needs` 全部四段，caller 必须 `secrets: inherit`。
+- 本批次没有改动任何仍会影响内核产物的源码（`fs/nomount` 除外），`gki_defconfig`
+  只多了 `CONFIG_NOMOUNT=y`。

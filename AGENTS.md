@@ -11,7 +11,7 @@
 | 设备 | 小米 Redmi Turbo 4 / POCO X7 Pro，代号 **rodin** |
 | SoC | MediaTek **MT6897** Dimensity 8400 Ultra，8× Cortex-A725（1+3+4） |
 | 系统 | HyperOS 3（Android 16），**GKI** 架构，GKI 世代 `android15-6.6` |
-| 内核 | Linux **6.6.163**，arm64，`-mcpu=cortex-a725` |
+| 内核 | Linux **6.6.164**，arm64，`-mcpu=cortex-a725` |
 | 分支 | `bsp-rodin-v-oss-bp`（主构建分支） |
 | 基线 | AOSP `android15-6.6-lts`（ACK） |
 
@@ -73,16 +73,20 @@
    没有 A/B 数据就不写"提升 X%"。README 措辞保持"反向移植上游修复"。
 
 9. **CI 闸门不得绕过。**
-   三个工作流（`sync-android15-6.6-lts` 02:37、`sync-resukisu` 02:53、`build-kernel` 03:19，
-   均为 UTC+8）每日自动运行，`scripts/ci-guard.py` 是**硬闸**：
+   唯一定时入口是 `nightly-pipeline.yml`（02:20 UTC+8）：
+   `sync-lts → sync-bakasu → sync-susfs → sync-nomount → build-and-release`，
+   四段同步串行（每段 `if: always()`），构建**最多跑一次**。`scripts/ci-guard.py` 是**硬闸**：
    - `--pre-build`：提交/推送/编译前（关键 Rodin 补丁 + `gki_defconfig` 不变量 +
-     README 一致性 + `ksu_susfs_compat.py` + `check-workflows.py`）；
+     `fs/.susfs-upstream-sha` / `fs/nomount/.upstream-meta` 钉子 + `-DKSU_NO_PREINIT`
+     + README 一致性 + `ksu_susfs_compat.py` + `check-workflows.py`）；
    - `--post-build <build_dir>`：`make Image Image.lz4` 之后、打包/上传/发 Release 之前
-     （实际 `.config`、两个镜像魔数、`vmlinux` 内的 mkp 跳过字符串、冻结 GKI ABI）。
+     （实际 `.config`、两个镜像魔数、`vmlinux` 内的 mkp 跳过字符串与 NoMount 子系统、
+     冻结 GKI ABI）。
 
    任何一项失败必须中断流程并开/更新 issue，**不得**用 `continue-on-error`、注释掉
-   步骤或 `--strict` 之外的手段"临时绕过"。`scripts/check-workflows.py` 同时强制
-   三个工作流的 `schedule` 与 ci-guard 契约（改 workflow 后必须跑一次）。
+   步骤或 `--strict` 之外的手段“临时绕过”。`scripts/check-workflows.py` 同时强制
+   这套 6 工作流架构与 ci-guard 契约（只有编排器可带 `schedule`，子工作流必须同时有
+   `workflow_dispatch` + `workflow_call`，改 workflow 后必须跑一次）。
 
 ## 3. 构建与校验
 
@@ -195,14 +199,21 @@ curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/p
 
 ## 7. 当前状态速查
 
-- 内核 **6.6.163**（AOSP `android15-6.6-lts` @ `75935bb82f02`），主分支 `bsp-rodin-v-oss-bp`。
+- 内核 **6.6.164**（AOSP `android15-6.6-lts` @ `807d8c34a74f`，本地合并 `52adee3dc567`），主分支 `bsp-rodin-v-oss-bp`。
 - 相机死机已修复：`kernel/module/main.c` 装载期跳过厂商 `mkp`（`90a99d59242f`）。
 - 已合入 backport **17 个**：9 个早期提交 + 8 个 2026-11-08 实机验证通过
   （调度 6 + 内存 2 + 网络 1 + 空闲 2，其中 2 个精选自 6.18）。
-- 全部通过 `scripts/abi-guard.py` 校验，**10813** 个 ABI 类型无变化（基线随 6.6.163 刷新）。
-- 最新刷机包：`out/AnyKernel3-Rodin-6.6.163-403Forbidden-g28713455fa9d-20261207-2213.zip`
+- Root/隐藏：BakaSU `ed3c9830`（**35306**，`v4.2.0-rc3`）+ SuSFS **v2.4.0** 内核侧 `d04eb3ae`
+  （上游已自带 `SUS_TYPE_HLIST` 修复、隔离进程 `uid>=90000` 修复、`selinux_hide` 优化，
+  `symbol_hide` 改为**编译期**实现）。
+- 内置 **NoMount `v2.3.1`**（`maxsteeel/nomount` `6849f00`，驱动版本 `23`，`CONFIG_NOMOUNT=y`）：
+  VFS 路径重定向，**不改任何结构体与导出符号**。
+- 全部通过 `scripts/abi-guard.py` 校验，**10845** 个 ABI 类型无变化（基线随 6.6.164 刷新）；
+  `--use-stg` 仅剩 `lib/zstd` 3 个已知 `ZSTD_*` 差异。
+- 最新刷机包：`out/AnyKernel3-Rodin-6.6.164-403Forbidden-gf384d135169c-20261209-1026.zip`
   （回退副本在 `.local/rollback/`）。
-- 配套管理器：BakaSU Version Code **35306**，内核模块 commit `ed3c9830`。
+- Release 为三资产捆绑：内核 zip + 同提交 manager APK + 匹配的 NoMount metamodule zip。
+- CI 只有一个定时入口 `nightly-pipeline.yml`（02:20 UTC+8），一次构建一个 Release。
 
 完整台账见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md)。
 

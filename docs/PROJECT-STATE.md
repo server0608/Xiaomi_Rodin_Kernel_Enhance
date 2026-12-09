@@ -1,6 +1,6 @@
 # 项目状态台账
 
-> 最后更新：2026-12-07
+> 最后更新：2026-12-09
 > 本文件记录**客观事实**（版本、提交、配置），决策理由见
 > [`PATCH-AUDIT.md`](PATCH-AUDIT.md)，硬约束见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -11,15 +11,21 @@
 | 设备 | Redmi Turbo 4 / POCO X7 Pro，代号 `rodin` |
 | 系统 | HyperOS 3 / HyperOS 4（实测含 `OS4.0.0.15.XPTCNXM` / Android 17） |
 | GKI 世代 | `android15-6.6`（命名指内核分支，非设备 Android 版本） |
-| 内核版本 | **6.6.163**（`android15-6.6-lts` @ `75935bb82f02`，实机验证可正常开机并开相机） |
-| AOSP 合并基线 | `android15-6.6-lts` @ `75935bb82f02`（Linux 6.6.163，本地合并提交 `352dea56ca96`） |
-| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.163`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
-| SuSFS | **v2.4.0**（`f98f082`）+ `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`） |
+| 内核版本 | **6.6.164**（`android15-6.6-lts` @ `807d8c34a74f`，实机验证可正常开机并开相机） |
+| AOSP 合并基线 | `android15-6.6-lts` @ `807d8c34a74f`（Linux 6.6.164，本地合并提交 `52adee3dc567`） |
+| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.164`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
+| SuSFS | **v2.4.0** 内核侧同步至 `d04eb3ae`（上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，取代本地 `bf06cb0ce5b4`） |
 | BakaSU | **`ed3c9830`**（`v4.2.0-rc3`，Version Code **35306**） |
+| NoMount | **v2.3.1**（`maxsteeel/nomount` `6849f00`，驱动版本 **23**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
 | 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
 主分支 `bsp-rodin-v-oss-bp` 当前为实机验证组合：
-**6.6.163（`mkp` 装载跳过）+ SuSFS v2.4.0 + BakaSU `ed3c9830`（35306）**。
+**6.6.164（`mkp` 装载跳过）+ SuSFS v2.4.0（`d04eb3ae`）+ BakaSU `ed3c9830`（35306）
++ NoMount v2.3.1（`6849f00`）**。
+
+2026-12-09 的升级批次（`52adee3dc567` LTS 6.6.164 + `284e86dfd09c` SuSFS `d04eb3ae`
++ `e4dbac6589f2` NoMount v2.3.1）已实机验证通过：正常开机、相机正常。CI 同时收敛为
+单一 `nightly-pipeline.yml` 编排器（见 §6）。
 
 2026-12-07 已把 2026-11-27 起跟踪的整机死机回归闭环：元凶是**厂商 `mkp.ko` 在 6.6.162+
 与本树布局错配**（见 §9.7），与 SuSFS v2.4.0、BakaSU 均无关系。修复提交 `90a99d59242f` 之后，
@@ -75,7 +81,8 @@
 
 该构建的类型基线曾固化到 `docs/abi-baseline.json`（10783 个类型），
 作为后续所有构建的 ABI 对照基准；2026-12-07 已按 6.6.163 的实机验证构建重新固化
-（10813 个类型，`origin = 6.6.163-403Forbidden-g28713455fa9d`，见 §1）。
+（10813 个类型，`origin = 6.6.163-403Forbidden-g28713455fa9d`）；2026-12-09 再按 6.6.164
+的实机验证构建固化（**10845** 个类型，`origin = 6.6.164-403Forbidden-gf384d135169c`，见 §1）。
 
 ### 2.3 已回退（详见 PATCH-AUDIT）
 
@@ -112,9 +119,10 @@
 |---|---|
 | 内核模块 | BakaSU（ReSukiSU 分支），commit `ed3c9830`（`KSU_LOCAL_VERSION = 4606`） |
 | 版本号 | **35306**（`KSU_VERSION = 30000 + 4606 + 700`），UAPI 6 |
-| SuSFS | **2.4.0**（`f98f082`，**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)），含 `SUS_TYPE_HLIST` 的 `type_value` 键修复（`bf06cb0ce5b4`，见 §9.7） |
+| SuSFS | **2.4.0**，内核侧同步至 `d04eb3ae`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`），上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复（见 §9.7） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
+| NoMount | `v2.3.1`（`maxsteeel/nomount` `6849f00`，驱动版本 `23`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
 
 ### 已解决的三个问题
@@ -139,9 +147,20 @@
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `sync-android15-6.6-lts.yml` | 定时 `37 18 * * *`（02:37 UTC+8）+ 手动 | 合并 AOSP ACK 基线 |
-| `sync-resukisu.yml` | 定时 `53 18 * * *`（02:53 UTC+8）+ 手动 | 同步 BakaSU 并保持兼容修复 |
-| `build-kernel.yml` | 定时 `19 19 * * *`（03:19 UTC+8）+ 手动 + `workflow_run` | 构建、打包、发 Release |
+| `nightly-pipeline.yml` | 定时 `20 18 * * *`（02:20 UTC+8）+ 手动 | **唯一的定时入口**：串行编排 `sync-lts → sync-bakasu → sync-susfs → sync-nomount → build-and-release` |
+| `sync-android15-6.6-lts.yml` | `workflow_call` + 手动 | 合并 AOSP ACK 基线 |
+| `sync-resukisu.yml` | `workflow_call` + 手动 | 同步 BakaSU 并保持兼容修复 |
+| `sync-susfs.yml` | `workflow_call` + 手动 | 同步 SuSFS 内核侧（`fs/susfs.c` + uapi 头），推进 `fs/.susfs-upstream-sha`；上游 `kernel_patches/*.patch` 变动时停下开 review issue |
+| `sync-nomount.yml` | `workflow_call` + 手动 | 同步 NoMount 内核侧，写 `fs/nomount/.upstream-meta`；只在 master 的 `NOMOUNT_BASE_VERSION` 等于最新已发布标签时跟进 |
+| `build-kernel.yml` | `workflow_call` + 手动 | 构建、三资产打包、发 Release |
+
+> **2026-12-09 收敛为单链编排器**：此前四个同步各自定时、再用 `workflow_run` 串进构建，
+> 每夜可能触发最多 4 次 45 分钟构建与 4 个 Release（其中 3 个是半更新树）。现在
+> `nightly-pipeline.yml` 是**唯一**带 `schedule` 的工作流，四段同步严格串行（每段
+> `if: always()`，失败只开 issue、不阻塞后续同步），`build-kernel` 在最后**最多跑一次**，
+> 每个 Release 都是四个组件的一致快照。`scripts/check-workflows.py` 强制这套架构
+> （只有编排器可带 `schedule`，5 个子工作流必须同时有 `workflow_dispatch` + `workflow_call`，
+> 构建必须 `needs` 全部四段，caller 必须 `secrets: inherit`）。
 
 > **2026-12-07 恢复定时调度**：`6.6.162+` 的相机死机根因已定位为厂商 `mkp.ko` 并在 `90a99d59242f` 中修复，主分支已推进到 `6.6.163`（见 §1 / §9.7），因此三个工作流的 `schedule` **重新启用**（Plan B：全自动定时同步 + 构建，用硬闸兜底）。
 > 新增两道硬闸 `scripts/ci-guard.py`：`--pre-build` 在合并/同步提交/编译前校验关键 Rodin 补丁（`mkp`/`zram`/`zsmalloc` 跳过、SUSFS `type_value`、`-DKSU_NO_PREINIT`）、`gki_defconfig` 不变量、README 一致性、`ksu_susfs_compat.py` 与 workflow 解析；`--post-build` 在 `make Image Image.lz4` 之后、打包/发版之前校验**实际 `.config`**、两个镜像魔数、`vmlinux` 内的 mkp 跳过字符串以及冻结 GKI ABI（`abi-guard.py --use-stg`）。任何失败都会开/更新 issue（`[ci-guard] build-kernel failed`、`[auto-sync] … blocked by ci-guard`）并阻止 Release 发布。
@@ -154,7 +173,12 @@
 **管理器版本锁定**：CI 只打包与内核模块**同一提交**的官方 manager APK，
 避免版本错配。伪装版仅在当次上游构建提供时附带。
 
-Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>`（当前主分支为 `v6.6.163-403Forbidden-g28713455fa9d`）
+Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>`（当前主分支为 `v6.6.164-403Forbidden-gf384d135169c`）。
+每个 Release 捆绑**三个资产**：AnyKernel3 内核包 + 同一提交的 manager APK +
+与树内驱动版本匹配的 NoMount metamodule zip（NoMount 驱动已内建，metamodule 只提供
+userspace 侧，无需额外加载 LKM）。Release 说明由 `scripts/gen-release-notes.py` 生成：
+可选的模型撰写中文亮点（`AI_API_KEY`/`AI_API_BASE`/`AI_MODEL`，经 `secrets: inherit`
+传入，绝不落库）+ 100% 确定性的组件/资产/marker 段。
 
 ## 7. 构建
 
