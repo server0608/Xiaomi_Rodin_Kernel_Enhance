@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0
 """Fail-fast guard rails for the automatic sync -> build -> release pipeline.
 
-The daily workflows (``sync-android15-6.6-lts``, ``sync-resukisu``,
-``build-kernel``) run unattended.  A wrong tree therefore does not stop at a
-red run: it gets committed, pushed and published as a flashable Release, and the
-only way back is a manual reflash by the device owner.  This script is the
-mandatory gate in front of those steps.
+The nightly pipeline (``nightly-pipeline.yml``) runs four component syncs
+(``sync-android15-6.6-lts``, ``sync-resukisu``, ``sync-susfs``,
+``sync-nomount``) unattended and then calls ``build-kernel`` once.  A wrong tree
+therefore does not stop at a red run: it gets committed, pushed and published as
+a flashable Release, and the only way back is a manual reflash by the device
+owner.  This script is the mandatory gate in front of those steps.
 
 ``--pre-build`` (run in the working tree before committing/pushing/building)
   1. the critical Rodin patches are still in place
@@ -17,7 +18,19 @@ mandatory gate in front of those steps.
      still leaves every debug/lockdep option off;
   3. the vendored NoMount subsystem is present and wired in
      (``fs/nomount/nomount.c``, ``fs/Makefile``, ``fs/Kconfig``);
-  4. repo/compat integrity: ``README.md`` == ``README.zh-CN.md``,
+  4. component upstream metadata is coherent, because every Release bundles the
+     userspace half of the same versions:
+       - ``fs/.susfs-upstream-sha`` holds the 40-char sha of the vendored
+         ``simonpunk/susfs4ksu@gki-android15-6.6`` commit;
+       - ``fs/nomount/.upstream-meta`` holds ``NOMOUNT_REPO`` / ``NOMOUNT_TAG`` /
+         ``NOMOUNT_SHA`` / ``NOMOUNT_BASE_VERSION``, and ``NOMOUNT_BASE_VERSION``
+         is exactly the ``#define NOMOUNT_BASE_VERSION`` compiled into
+         ``fs/nomount/nomount.h`` (otherwise build-kernel would bundle a
+         metamodule that speaks a different protocol than the driver);
+       - ``drivers/kernelsu/Kbuild`` still pins a numeric ``KSU_LOCAL_VERSION``
+         and an 8-hex ``KSU_COMMIT_SHA`` (a ``$(shell git ...)`` value there
+         would silently report the kernel tree's own history);
+  5. repo/compat integrity: ``README.md`` == ``README.zh-CN.md``,
      ``.github/scripts/ksu_susfs_compat.py --root .`` and
      ``scripts/check-workflows.py`` both pass.
 
@@ -119,6 +132,20 @@ NOMOUNT_STRINGS = (
 )
 
 PREINIT_MK = "drivers/kernelsu/tools/code_generation/code_generation.mk"
+
+# Component upstream metadata. These files pin what the Release bundles next to
+# the Image (SuSFS source commit, NoMount release + driver protocol version), so
+# a wrong or stale value ships a mismatched userspace half.
+SUSFS_SHA_FILE = "fs/.susfs-upstream-sha"
+NOMOUNT_META_FILE = "fs/nomount/.upstream-meta"
+NOMOUNT_HEADER = "fs/nomount/nomount.h"
+KSU_KBUILD = "drivers/kernelsu/Kbuild"
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+TAG_RE = re.compile(r"^v?[0-9][0-9A-Za-z._+-]*$")
+NOMOUNT_BASE_DEFINE_RE = re.compile(
+    r'^#define\s+NOMOUNT_BASE_VERSION\s+"([^"]*)"', re.MULTILINE
+)
 
 
 @dataclass
@@ -392,6 +419,121 @@ def check_nomount_wiring(root: Path) -> Result:
     return result
 
 
+def check_ksu_pin(root: Path) -> Result:
+    """drivers/kernelsu/Kbuild must pin a literal version and an 8-hex commit."""
+    result = Result("BakaSU version pin (drivers/kernelsu/Kbuild)")
+    text = read_text(root / KSU_KBUILD)
+    if text is None:
+        result.fail(f"cannot read {KSU_KBUILD}")
+        return result
+
+    # Only the vendored (non-git) branch counts: `:= $(shell ...)` would query
+    # the *kernel* repository and leak its history into the manager version.
+    version = re.search(r"^KSU_LOCAL_VERSION\s*:=\s*([0-9]+)\s*$", text, re.MULTILINE)
+    if version is None:
+        result.fail(
+            "no pinned numeric `KSU_LOCAL_VERSION := <n>` - a $(shell git ...) "
+            "value would report the kernel tree's history instead of BakaSU's"
+        )
+    commit = re.search(r"^KSU_COMMIT_SHA\s*:=\s*([0-9a-f]{8})\s*$", text, re.MULTILINE)
+    if commit is None:
+        result.fail(
+            "no pinned 8-hex `KSU_COMMIT_SHA := <sha8>` - build-kernel resolves "
+            "the matching manager APKs from this value"
+        )
+
+    if result.ok:
+        result.note(
+            f"KSU_LOCAL_VERSION={version.group(1)} (manager version "
+            f"{30000 + int(version.group(1)) + 700}), KSU_COMMIT_SHA={commit.group(1)}"
+        )
+    return result
+
+
+def check_susfs_upstream_sha(root: Path) -> Result:
+    """fs/.susfs-upstream-sha must pin the vendored susfs4ksu commit."""
+    result = Result(f"SuSFS upstream marker ({SUSFS_SHA_FILE})")
+    text = read_text(root / SUSFS_SHA_FILE)
+    if text is None:
+        result.fail(
+            f"cannot read {SUSFS_SHA_FILE} - sync-susfs needs it to know which "
+            "upstream commit is vendored"
+        )
+        return result
+
+    value = text.strip()
+    if not SHA40_RE.match(value):
+        result.fail(
+            f"expected one 40-char lowercase hex commit sha, got {value!r}"
+        )
+    else:
+        result.note(f"susfs4ksu@gki-android15-6.6 @ {value}")
+    return result
+
+
+def check_nomount_meta(root: Path) -> Result:
+    """fs/nomount/.upstream-meta must be complete and match the vendored header."""
+    result = Result(f"NoMount upstream metadata ({NOMOUNT_META_FILE})")
+    text = read_text(root / NOMOUNT_META_FILE)
+    if text is None:
+        result.fail(
+            f"cannot read {NOMOUNT_META_FILE} - build-kernel needs it to bundle "
+            "the matching metamodule zip"
+        )
+        return result
+
+    meta: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            result.fail(f"line is not KEY=VALUE: {line!r}")
+            continue
+        meta[key.strip()] = value.strip()
+
+    required = (
+        "NOMOUNT_REPO",
+        "NOMOUNT_TAG",
+        "NOMOUNT_SHA",
+        "NOMOUNT_BASE_VERSION",
+    )
+    for key in required:
+        if not meta.get(key):
+            result.fail(f"{key} is missing or empty")
+
+    repo = meta.get("NOMOUNT_REPO")
+    if repo and not REPO_SLUG_RE.match(repo):
+        result.fail(f"NOMOUNT_REPO must be an owner/name slug, got {repo!r}")
+    tag = meta.get("NOMOUNT_TAG")
+    if tag and not TAG_RE.match(tag):
+        result.fail(f"NOMOUNT_TAG must look like v1.2.3, got {tag!r}")
+    sha = meta.get("NOMOUNT_SHA")
+    if sha and not SHA40_RE.match(sha):
+        result.fail(f"NOMOUNT_SHA must be a 40-char lowercase hex sha, got {sha!r}")
+
+    base = meta.get("NOMOUNT_BASE_VERSION")
+    header = read_text(root / NOMOUNT_HEADER)
+    if header is None:
+        result.fail(f"cannot read {NOMOUNT_HEADER}")
+    else:
+        define = NOMOUNT_BASE_DEFINE_RE.search(header)
+        if define is None:
+            result.fail(f"{NOMOUNT_HEADER} has no `#define NOMOUNT_BASE_VERSION \"...\"`")
+        elif base and define.group(1) != base:
+            result.fail(
+                f"NOMOUNT_BASE_VERSION={base} in {NOMOUNT_META_FILE} but "
+                f"{NOMOUNT_HEADER} defines {define.group(1)!r} - the bundled "
+                "metamodule would speak a different protocol than the driver"
+            )
+        elif base:
+            result.note(
+                f"{repo} {tag} @ {sha} (driver version {base} matches the header)"
+            )
+    return result
+
+
 def pre_build_checks(root: Path) -> list[Result]:
     return [
         check_module_skip(root),
@@ -399,6 +541,9 @@ def pre_build_checks(root: Path) -> list[Result]:
         check_no_preinit(root),
         check_config(root / "arch/arm64/configs/gki_defconfig", "gki_defconfig"),
         check_nomount_wiring(root),
+        check_susfs_upstream_sha(root),
+        check_nomount_meta(root),
+        check_ksu_pin(root),
         check_readme_parity(root),
         check_compat(root),
         check_workflows(root),

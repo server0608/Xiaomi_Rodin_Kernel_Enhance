@@ -5,13 +5,18 @@ name: sync-android15-6.6-lts
 #   - clean merge   -> verify with scripts/ci-guard.py, then push the merge commit
 #   - any conflict  -> abort the merge, push nothing, open/update a tracking issue
 #   - ci-guard fail -> abort the merge, push nothing, open/update a tracking issue
-# NOTE: this workflow does not compile anything. On success build-kernel.yml is
-# triggered via workflow_run, compiles the merged tree and publishes a Release.
+#
+# Not scheduled and not chained by workflow_run: nightly-pipeline.yml calls the
+# four component syncs in strict order and only then calls build-kernel.yml once.
+# Triggering a 45-minute build+Release after every single component sync would
+# publish three redundant releases per night, each with only one component
+# updated. workflow_dispatch keeps a single component (or a single merge)
+# manually re-runnable at any time, without cascading into a build.
+# NOTE: this workflow does not compile anything.
 
 on:
-  schedule:
-    - cron: '37 18 * * *'   # daily 02:37 UTC+8, before sync-resukisu (02:53)
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write

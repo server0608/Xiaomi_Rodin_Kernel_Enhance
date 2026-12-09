@@ -9,13 +9,16 @@ name: sync-resukisu
 #   - any conflict, structural surprise or failed ci-guard -> abort, push
 #     nothing, open/update an issue
 #   - version pinning per BUILD-GUIDE.md: KSU_VERSION = 30000 + rev-list-count + 700
-# NOTE: this workflow does NOT build-test the landed tree; the build-kernel
-# workflow (chained via workflow_run) does the real compile.
+#
+# Not scheduled and not chained by workflow_run: nightly-pipeline.yml calls the
+# four component syncs in strict order and only then calls build-kernel.yml once,
+# so a night with several upstream updates produces ONE release, not four.
+# NOTE: this workflow does NOT build-test the landed tree; build-kernel.yml does
+# the real compile at the end of the nightly pipeline.
 
 on:
-  schedule:
-    - cron: '53 18 * * *'   # daily 02:53 UTC+8, after sync-android15-6.6-lts
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write

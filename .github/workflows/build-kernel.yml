@@ -6,21 +6,27 @@ name: build-kernel
 #      设备启动时只认名为 Image 的 blob）
 #   + 与内核树 drivers/kernelsu 落地版本一致的 BakaSU 管理器
 #     （取 Baka-SU/BakaSU main 分支 Build Manager CI 产物：release + spoofed）
+#   + 与内核树 fs/nomount 落地驱动版本一致的 NoMount 元模块 zip
+#     （取 fs/nomount/.upstream-meta 记录的 maxsteeel/nomount Release 产物）
 #
 # 触发方式（均会走一遍 gate 去重）：
-#   - workflow_dispatch：手动触发（可勾选 force 强制重建）
-#   - workflow_run：sync-android15-6.6-lts / sync-resukisu 成功后的链式触发
-#   - schedule：每日 19:19 UTC（03:19 UTC+8）兜底一次，防止两个同步工作流失败时
-#     当天没有构建
+#   - workflow_call：nightly-pipeline.yml 在四个组件同步全部结束后调用一次，
+#     全晚只出一次包（内核 + 管理器 + 元模块），避免每个组件同步各触发一次
+#     45 分钟编译和一次半更新的 Release
+#   - workflow_dispatch：手动触发（可勾选 force 强制重建），不会级联出包
+# 本文件不再有 schedule / workflow_run：定时只在 nightly-pipeline.yml 一处。
 # gate 会读取最新 Release body 中的 `rodin-build-sha` 标记：若分支 tip 已经
 # 构建并发布过，则跳过本次编译（全量 ThinLTO 约 35-45 分钟，避免重复出包）。
 # 若 tip 只是在已发布提交之后追加了 docs/CI 改动（git diff 只碰非内核路径），
 # gate 同样跳过：这些改动不会改变 Image 的任何字节。
+# 注意：fs/.susfs-upstream-sha 与 fs/nomount/.upstream-meta 故意不在跳过列表里，
+# 它们记录的是随内核一起发布的组件版本，变了就必须重新出包。
 #
 # 两道硬闸（失败即中断，绝不发包）：
 #   - 编译前 `scripts/ci-guard.py --pre-build`：关键 Rodin 补丁 + gki_defconfig 不变量
+#     + 组件上游元数据（SuSFS sha / NoMount meta / BakaSU 版本 pin）
 #   - `make Image Image.lz4` 之后 `scripts/ci-guard.py --post-build .`：实际 .config、
-#     Image/Image.lz4 魔数、vmlinux 中的 mkp 跳过字符串、冻结 GKI ABI（abi-guard --use-stg）
+#     Image/Image.lz4 魔数、vmlinux 中的 mkp 跳过字符串、NoMount 子系统、冻结 GKI ABI
 # 任一闸门失败都会开/更新 `[ci-guard] build-kernel failed` issue，并阻止 Release 发布。
 
 on:
@@ -30,13 +36,29 @@ on:
         description: "Force a build even if this branch tip was already built and released"
         type: boolean
         default: false
-  # 每日 03:19 UTC+8，排在两个同步工作流（02:37 / 02:53）之后兜底一次。
-  schedule:
-    - cron: '19 19 * * *'
-  workflow_run:
-    workflows: ["sync-android15-6.6-lts", "sync-resukisu"]
-    types:
-      - completed
+  # Called once, at the end of nightly-pipeline.yml, after all four component
+  # syncs have settled. `inputs.force` works for both triggers, so the gate logic
+  # below is identical for a manual run and for the nightly chain.
+  workflow_call:
+    inputs:
+      force:
+        description: "Force a build even if this branch tip was already built and released"
+        type: boolean
+        default: false
+    # Optional AI-notes credentials. nightly-pipeline.yml passes `secrets: inherit`;
+    # declaring them here (required: false) keeps a manual workflow_dispatch run
+    # working too - without them the notes fall back to a deterministic changelog.
+    # No key or URL is ever committed to this repository.
+    secrets:
+      AI_API_KEY:
+        description: "OpenAI-compatible API key for the Release-note highlights (optional)"
+        required: false
+      AI_API_BASE:
+        description: "OpenAI-compatible base URL, e.g. https://host/v1 (optional)"
+        required: false
+      AI_MODEL:
+        description: "Model name for the highlights (optional, default gpt-5.4-mini)"
+        required: false
 
 permissions:
   contents: write
@@ -65,8 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      github.event_name == 'workflow_call'
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
       tip_sha: ${{ steps.decide.outputs.tip_sha }}
@@ -81,7 +102,8 @@ jobs:
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE: ${{ github.event.inputs.force }}
+          # `inputs` resolves for both workflow_dispatch and workflow_call.
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           TIP_SHA=$(git rev-parse HEAD)
@@ -122,7 +144,10 @@ jobs:
             # Only the tooling/docs paths are non-kernel. scripts/ is part of the
             # kernel build system, so just the guard scripts themselves count as
             # non-kernel here - a scripts/Makefile.* change still forces a build.
-            NON_KERNEL_RE='^(docs/|\.github/|\.local/|README[^/]*$|AGENTS\.md$|BUILD-GUIDE\.md$|MERGE-GUIDE\.md$|LICENSE$|scripts/(ci-guard|abi-guard|check-workflows|kmi-crc-check)\.py$)'
+            # fs/.susfs-upstream-sha and fs/nomount/.upstream-meta are NOT listed
+            # on purpose: they pin the component versions that ship with the
+            # Release, so a change to them must produce a new build.
+            NON_KERNEL_RE='^(docs/|\.github/|\.local/|README[^/]*$|AGENTS\.md$|BUILD-GUIDE\.md$|MERGE-GUIDE\.md$|LICENSE$|scripts/(ci-guard|abi-guard|check-workflows|kmi-crc-check|gen-release-notes)\.py$)'
             COMPARE=$(gh api "repos/$GITHUB_REPOSITORY/compare/$LAST_SHA...$TIP_SHA" \
                         --jq '.status, (.files[].filename)' 2>/dev/null || true)
             if [ -n "$COMPARE" ]; then
@@ -164,6 +189,44 @@ jobs:
       - name: Record built commit
         id: built
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The changelog needs to know what changed since the previous Release. The
+      # `rodin-build-sha` marker inside the previous Release body is the only
+      # trustworthy source: Release tags are timestamped, not commit based.
+      - name: Resolve previous Release and commit list
+        id: prev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREV_TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 \
+                       --json tagName --jq '.[0].tagName // empty' || true)
+          PREV_SHA=""
+          if [ -n "$PREV_TAG" ]; then
+            BODY=$(gh release view "$PREV_TAG" --repo "$GITHUB_REPOSITORY" \
+                     --json body --jq '.body // ""' || true)
+            PREV_SHA=$(printf '%s\n' "$BODY" \
+                       | grep -o 'rodin-build-sha: [0-9a-f]\{7,40\}' \
+                       | head -n1 | awk '{print $2}' || true)
+          fi
+          {
+            echo "prev_tag=$PREV_TAG"
+            echo "prev_sha=$PREV_SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "previous release: ${PREV_TAG:-<none>} (built commit ${PREV_SHA:-<unknown>})"
+
+          # Commit list for the changelog: exact range when the previous built
+          # commit is known, otherwise the most recent history.
+          : > commits.txt
+          if [ -n "$PREV_SHA" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$PREV_SHA...${{ steps.built.outputs.sha }}" \
+              --jq '.commits[] | "\(.sha[0:8]) \(.commit.message | split("\n")[0])"' \
+              > commits.txt 2>/dev/null || true
+          fi
+          if [ ! -s commits.txt ]; then
+            git log -n 15 --oneline > commits.txt || true
+          fi
+          echo "changelog input: $(wc -l < commits.txt) commit(s)"
 
       # Hard gate before the 45-minute compile: a tree missing a critical Rodin
       # patch, or one whose gki_defconfig picked up a debug/lockdep option, must
@@ -333,6 +396,81 @@ jobs:
           } >> "$GITHUB_ENV"
           ls -la manager manager-spoofed
 
+      - name: Fetch matching NoMount metamodule zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # fs/nomount/.upstream-meta is written by sync-nomount.yml: it pins the
+          # exact release whose userspace half speaks the driver version compiled
+          # into this Image, so the two can never drift apart in a Release.
+          META=fs/nomount/.upstream-meta
+          [ -f "$META" ] || { echo "::error::$META is missing - cannot match the metamodule to the in-tree driver"; exit 1; }
+          NM_REPO=$(sed -n 's/^NOMOUNT_REPO=//p' "$META" | head -n1)
+          NM_TAG=$(sed -n 's/^NOMOUNT_TAG=//p' "$META" | head -n1)
+          NM_SHA=$(sed -n 's/^NOMOUNT_SHA=//p' "$META" | head -n1)
+          NM_BASE=$(sed -n 's/^NOMOUNT_BASE_VERSION=//p' "$META" | head -n1)
+          [ -n "$NM_REPO" ] && [ -n "$NM_TAG" ] && [ -n "$NM_SHA" ] && [ -n "$NM_BASE" ] || {
+            echo "::error::$META must define NOMOUNT_REPO, NOMOUNT_TAG, NOMOUNT_SHA and NOMOUNT_BASE_VERSION"; exit 1; }
+
+          # The driver that is actually inside fs/nomount must be the version the
+          # released metamodule was built against.
+          BUILT_BASE=$(sed -n 's/^#define[[:space:]]\{1,\}NOMOUNT_BASE_VERSION[[:space:]]\{1,\}"\([^"]*\)".*$/\1/p' fs/nomount/nomount.h | head -n1)
+          [ "$BUILT_BASE" = "$NM_BASE" ] || {
+            echo "::error::fs/nomount/nomount.h reports driver version '$BUILT_BASE' but $META records '$NM_BASE' - refusing to bundle a mismatched metamodule"; exit 1; }
+          echo "in-tree NoMount driver: version $BUILT_BASE (from $NM_REPO $NM_TAG @ ${NM_SHA:0:8})"
+
+          mkdir -p nomount-module
+          # Pick the zip of THIS tag (e.g. NoMount-v2.3.1-release-785.zip). Only
+          # fall back to the single NoMount-*.zip asset when it is unambiguous.
+          # jq via `gh api --jq` (not python -c): a multi-line python -c body
+          # cannot be indented inside a YAML block scalar - the indentation would
+          # become an IndentationError, and a column-0 body ends the scalar and
+          # breaks the whole workflow file. NM_TAG is exported for this command
+          # so the program can read it through `env.NM_TAG`.
+          if ! ASSET=$(NM_TAG="$NM_TAG" gh api "repos/$NM_REPO/releases/tags/$NM_TAG" --jq '
+            [ (.assets // [])[] | select(.name | test("^NoMount-.*\\.zip$")) ] as $zips
+            | ( env.NM_TAG | if startswith("v") then .[1:] else . end ) as $plain
+            | [ $zips[] | select( .name
+                  | startswith("NoMount-" + env.NM_TAG + "-")
+                    or startswith("NoMount-v" + $plain + "-")
+                    or startswith("NoMount-" + $plain + "-") ) ] as $exact
+            | ( if ($exact | length) == 1 then $exact[0]
+                elif ($zips | length) == 1 then $zips[0]
+                else error("no single NoMount-*.zip asset for " + env.NM_TAG
+                           + ": " + ($zips | map(.name) | tostring))
+                end )
+            | "\(.name) \(.browser_download_url)"
+          '); then
+            echo "::error::release $NM_TAG of $NM_REPO publishes no single NoMount-*.zip metamodule asset - refusing to publish a kernel without its userspace half"
+            exit 1
+          fi
+          read -r NM_ASSET_NAME NM_ASSET_URL <<< "$ASSET" || true
+          [ -n "${NM_ASSET_NAME:-}" ] && [ -n "${NM_ASSET_URL:-}" ] || { echo "::error::could not resolve the NoMount metamodule asset for $NM_TAG"; exit 1; }
+          curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 -o "nomount-module/$NM_ASSET_NAME" "$NM_ASSET_URL"
+
+          # A plain zip without module.prop/customize.sh is not a KernelSU/APatch
+          # metamodule: never ship one next to the kernel.
+          unzip -p "nomount-module/$NM_ASSET_NAME" module.prop > /tmp/nomount-module.prop || {
+            echo "::error::$NM_ASSET_NAME has no module.prop"; exit 1; }
+          grep -qx 'metamodule=true' /tmp/nomount-module.prop || {
+            echo "::error::$NM_ASSET_NAME is not declared as a metamodule (module.prop lacks metamodule=true)"; exit 1; }
+          unzip -Z1 "nomount-module/$NM_ASSET_NAME" | grep -qx 'customize.sh' || {
+            echo "::error::$NM_ASSET_NAME has no customize.sh"; exit 1; }
+          NM_MODULE_VERSION=$(sed -n 's/^version=//p' /tmp/nomount-module.prop | head -n1)
+          NM_MODULE_VERSIONCODE=$(sed -n 's/^versionCode=//p' /tmp/nomount-module.prop | head -n1)
+          {
+            echo "NOMOUNT_ASSET_NAME=$NM_ASSET_NAME"
+            echo "NOMOUNT_TAG=$NM_TAG"
+            echo "NOMOUNT_SHA=$NM_SHA"
+            echo "NOMOUNT_DRIVER_VERSION=$NM_BASE"
+            echo "NOMOUNT_MODULE_VERSION=${NM_MODULE_VERSION:-$NM_TAG}"
+            echo "NOMOUNT_MODULE_VERSIONCODE=${NM_MODULE_VERSIONCODE:-unknown}"
+            echo "NOMOUNT_RELEASE_URL=https://github.com/$NM_REPO/releases/tag/$NM_TAG"
+          } >> "$GITHUB_ENV"
+          rm -f /tmp/nomount-module.prop
+          ls -la nomount-module
+
       - name: Upload AnyKernel3 flashable zip
         uses: actions/upload-artifact@v4
         with:
@@ -357,6 +495,13 @@ jobs:
           path: manager-spoofed/*.apk
           if-no-files-found: error
 
+      - name: Upload NoMount metamodule zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: rodin-${{ env.KERNEL_RELEASE }}-nomount-module
+          path: nomount-module/*.zip
+          if-no-files-found: error
+
       - name: Build summary
         run: |
           {
@@ -364,6 +509,8 @@ jobs:
             echo "- kernel: \`${KERNEL_RELEASE}\` (Image.lz4 = lz4 legacy, magic 02214c18 verified)"
             echo "- AK3 flashable zip: artifact \`Rodin-${KERNEL_RELEASE}-AnyKernel3\` (downloaded zip is directly flashable, kernel blob Image = lz4 legacy)"
             echo "- BakaSU manager (arm64-v8a): version ${RSU_MANAGER_VERSION}, from the pinned commit's [CI run]($RSU_RUN_URL); spoofed variant included: ${HAS_SPOOFED_MANAGER}"
+            echo "- SuSFS kernel side: \`$(cat fs/.susfs-upstream-sha)\` (simonpunk/susfs4ksu, gki-android15-6.6)"
+            echo "- NoMount: \`${NOMOUNT_TAG}\` (\`${NOMOUNT_SHA}\`, driver version ${NOMOUNT_DRIVER_VERSION}), metamodule \`${NOMOUNT_ASSET_NAME}\` (version ${NOMOUNT_MODULE_VERSION} / ${NOMOUNT_MODULE_VERSIONCODE}) from the [upstream release](${NOMOUNT_RELEASE_URL})"
             echo "- BakaSU/SUSFS compatibility: shared 8-argument helper interface; preinit runner disabled. Boot, manager recognition and installed modules passed the owner's Rodin test. Hiding effectiveness and long-term stability are not established by the build."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -381,13 +528,57 @@ jobs:
           if [ "$HAS_SPOOFED_MANAGER" = true ]; then
             cp -f manager-spoofed/*.apk release-assets/
           fi
+          # Matching NoMount metamodule (verified module.prop + customize.sh above).
+          cp -f nomount-module/*.zip release-assets/
           ls -la release-assets/
           # kernel.release can carry characters that are invalid in a git tag
           SAFE_RELEASE=$(printf '%s' "$KERNEL_RELEASE" | tr -c 'A-Za-z0-9._-' '-')
           {
             echo "RELEASE_TAG=v${SAFE_RELEASE}-$(date -u +'%Y%m%d-%H%M')"
-            echo "AK3_ZIP=${AK3_ZIP}"
           } >> "$GITHUB_ENV"
+
+      # The Release body is generated by scripts/gen-release-notes.py:
+      #   - upper half: model-written Chinese highlights (optional). Any error,
+      #     timeout or empty reply falls back to a deterministic, categorised
+      #     changelog, so a Release is never blocked by the notes service.
+      #   - lower half: 100% deterministic component table plus every asset's real
+      #     filename, size and SHA-256, and the `rodin-build-sha` marker that this
+      #     workflow's `gate` job reads on the next run.
+      - name: Generate Release notes (AI highlights + deterministic tables)
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_API_BASE: ${{ secrets.AI_API_BASE }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+        run: |
+          set -euo pipefail
+          # Pinned BakaSU commit of the landed drivers/kernelsu (for the table).
+          RSU_SHA8=$(grep -E '^KSU_COMMIT_SHA[[:space:]]*:= *[0-9a-f]{8}[[:space:]]*$' drivers/kernelsu/Kbuild | head -n1 | awk '{print $3}')
+          python3 scripts/gen-release-notes.py \
+            --kernel-release "$KERNEL_RELEASE" \
+            --tip-sha "${{ steps.built.outputs.sha }}" \
+            --prev-sha "${{ steps.prev.outputs.prev_sha }}" \
+            --prev-tag "${{ steps.prev.outputs.prev_tag }}" \
+            --commits-file commits.txt \
+            --branch "$KERNEL_BRANCH" \
+            --trigger "${{ github.event_name }}" \
+            --rsu-version "${RSU_MANAGER_VERSION:-}" \
+            --rsu-sha "${RSU_SHA8:-}" \
+            --rsu-run-url "${RSU_RUN_URL:-}" \
+            --susfs-sha "$(cat fs/.susfs-upstream-sha)" \
+            --nomount-tag "${NOMOUNT_TAG:-}" \
+            --nomount-sha "${NOMOUNT_SHA:-}" \
+            --nomount-drv-ver "${NOMOUNT_DRIVER_VERSION:-}" \
+            --nomount-rel-url "${NOMOUNT_RELEASE_URL:-}" \
+            --asset release-assets/*.zip \
+            --asset release-assets/*.apk \
+            --output release-notes.md
+          echo "--- release notes (head) ---"
+          head -n 24 release-notes.md
+          {
+            echo "### Release notes (preview)"
+            echo ""
+            head -n 40 release-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release (tagged with timestamp)
         uses: softprops/action-gh-release@v2
@@ -402,40 +593,8 @@ jobs:
           prerelease: false
           make_latest: true
           files: release-assets/*
-          body: |
-            ## 📱 小米 / 红米 Rodin 增强内核 (Xiaomi Rodin Kernel Enhance)
-            > **特性集成 / Features**: BakaSU (原 ReSukiSU) Root + SuSFS + BBG + scheduler backports + BBRv3 & FQ
-
-            <!-- rodin-build-sha: ${{ steps.built.outputs.sha }} -->
-
-            ### 本次兼容修复与验证范围 (Compatibility & Validation)
-
-            - 统一 BakaSU 与内核侧 SuSFS 的 SELinux 辅助函数声明、可见性和 8 参数调用，修复最终链接失败；保持 preinit runner 禁用。
-              Shared SELinux helper declarations and matching 8-argument calls fix the link failure; the preinit runner remains disabled.
-            - 用户已在 Rodin 测试包上确认正常开机、管理器识别及已安装模块运行正常；这不代表 SuSFS 隐藏效果或长期稳定性已经验证。
-              Owner-tested on Rodin: boot, manager recognition and installed modules. Hiding effectiveness and long-term stability remain unverified.
-            - 配套管理器 Version Code：`${{ env.RSU_MANAGER_VERSION }}`，只取内核固定提交的官方产物；伪装版仅在同次上游构建提供时附带（本次：`${{ env.HAS_SPOOFED_MANAGER }}`）。
-              Manager artifacts must match the pinned kernel component commit; the spoofed variant is optional.
-
-            ### 📦 文件下载与使用说明 (Download & Usage)
-
-            | 文件名 (File) | 说明与刷入方式 (Description & Instructions) |
-            |---|---|
-            | **`${{ env.AK3_ZIP }}`** | **【内核刷机包】AnyKernel3 Flashable Zip**<br>• **中文**：直接在 KernelSU / APatch / TWRP 中刷入，**无需解压**！内核已内置 LZ4 Legacy（魔数 `02214c18`）压缩验证，刷完直接重启设备即可生效。<br>• **English**: Flash directly via KernelSU / APatch / TWRP **without unpacking**. Pre-built with verified LZ4 Legacy compression. Reboot after flashing. |
-            | **`*release.apk` (不带 spoofed)** | **【官方管理器·标准版】BakaSU Manager (Standard)**<br>• **中文**：标准版 Root 管理器 APP，适合日常使用。<br>• **English**: Official standard Root manager application. |
-            | **`*spoofed-release.apk`（如有 / if available）** | **【管理器·伪装版】BakaSU Manager (Spoofed)**<br>上游提供时才附带，不承诺绕过应用检测。Included only when provided by the same upstream CI run; detection bypass is not guaranteed. |
-
-            > 💡 **安装提示 (Note)**：管理器与内核内置驱动版本严格对应。标准版与伪装版**二选一安装即可**，请勿同时安装两个管理器。<br>
-            > *Install EITHER the standard OR the spoofed manager APK (do not install both).*
-
-            ---
-
-            ### 📋 构建详细信息 (Build Details)
-
-            - **内核版本 (Kernel Release)**: `${{ env.KERNEL_RELEASE }}`
-            - **编译基线提交 (Commit)**: `${{ steps.built.outputs.sha }}` (分支 `${{ env.KERNEL_BRANCH }}`)
-            - **触发来源 (Trigger)**: `${{ github.event_name }}`
-            - **管理器来源 (Manager Source)**: [上游 BakaSU 官方构建任务 (Upstream CI Run)](${{ env.RSU_RUN_URL }})
+          # Generated above; carries the `rodin-build-sha` marker `gate` reads.
+          body_path: release-notes.md
 
       # Alert on any failed build: a red run must be visible without reading the
       # Actions log, because the same failure would otherwise repeat every night.

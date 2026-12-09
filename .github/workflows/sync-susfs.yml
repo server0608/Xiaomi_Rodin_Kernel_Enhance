@@ -1,0 +1,277 @@
+name: sync-susfs
+
+# Land the kernel-side SuSFS set from simonpunk/susfs4ksu@gki-android15-6.6.
+#
+# Scope: ONLY the three files upstream publishes separately from its patch:
+#   kernel_patches/fs/susfs.c                -> fs/susfs.c
+#   kernel_patches/include/linux/susfs.h     -> include/linux/susfs.h
+#   kernel_patches/include/linux/susfs_def.h -> include/linux/susfs_def.h
+# fs/.susfs-upstream-sha records which upstream commit is vendored, so the next
+# run only has to look at OLD_SHA..NEW_SHA.
+#
+# The kernel hooks themselves (fs/statfs.c, fs/proc/fd.c, fs/namei.c,
+# security/selinux/*, ...) come from kernel_patches/50_add_susfs_in_gki-*.patch,
+# which is NEVER applied automatically: re-applying a changed hook patch over the
+# merged Rodin tree would silently move the frozen GKI ABI and can only be done
+# by hand. A changed top-level patch therefore stops the sync, pushes nothing and
+# opens `[auto-sync] SuSFS core patchset updated - manual review needed`.
+# kernel_patches/KernelSU/*.patch applies to the KernelSU module (owned by
+# sync-resukisu), not to this tree, so it is reported but does not block.
+#
+# Rules:
+#   - already up to date            -> exit 0, nothing pushed
+#   - only non-kernel-side commits  -> exit 0, nothing pushed (no noisy commit)
+#   - kernel-side files changed     -> copy, ci-guard --pre-build, then commit+push
+#   - ci-guard rejects the result   -> git checkout -- ., push nothing, open issue
+#   - core patchset changed         -> push nothing, open issue, red run
+# NOTE: this workflow never compiles. nightly-pipeline.yml runs the four component
+# syncs in order and then calls build-kernel.yml exactly once.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+  issues: write
+
+# Serialize with the other component syncs (all of them push the same branch).
+concurrency:
+  group: kernel-bsp-rodin-v-oss-bp
+  cancel-in-progress: false
+
+env:
+  KERNEL_BRANCH: bsp-rodin-v-oss-bp
+  SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
+  SUSFS_BRANCH: gki-android15-6.6
+  SUSFS_SHA_FILE: fs/.susfs-upstream-sha
+  ISSUE_TITLE: "[auto-sync] SuSFS sync failed - manual attention needed"
+  PATCH_ISSUE_TITLE: "[auto-sync] SuSFS core patchset updated - manual review needed"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kernel branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.KERNEL_BRANCH }}
+          fetch-depth: 1
+
+      - name: Git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve upstream SuSFS tip
+        id: upstream
+        run: |
+          set -euo pipefail
+          [ -f "$SUSFS_SHA_FILE" ] || {
+            echo "::error::$SUSFS_SHA_FILE is missing - cannot tell which upstream commit is vendored"
+            exit 1
+          }
+          OLD_SHA=$(tr -d '[:space:]' < "$SUSFS_SHA_FILE")
+          if ! printf '%s' "$OLD_SHA" | grep -qxE '[0-9a-f]{40}'; then
+            echo "::error::$SUSFS_SHA_FILE does not hold a 40-char lowercase hex sha: '$OLD_SHA'"
+            exit 1
+          fi
+
+          # The upstream repository is tiny (no kernel history): a full clone is
+          # cheaper than guessing a --depth that still contains OLD_SHA.
+          git clone --quiet --no-tags --branch "$SUSFS_BRANCH" "$SUSFS_REPO" "$RUNNER_TEMP/susfs"
+          cd "$RUNNER_TEMP/susfs"
+          if ! git rev-parse --verify --quiet "${OLD_SHA}^{commit}" >/dev/null; then
+            echo "::error::vendored commit $OLD_SHA is no longer in $SUSFS_BRANCH (force-push or branch reset) - manual attention needed"
+            exit 1
+          fi
+
+          NEW_SHA=$(git rev-parse HEAD)
+          echo "vendored commit: $OLD_SHA"
+          echo "upstream commit: $NEW_SHA"
+          {
+            echo "old_sha=$OLD_SHA"
+            echo "new_sha=$NEW_SHA"
+            echo "new_sha8=$(git rev-parse --short=8 HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$NEW_SHA" = "$OLD_SHA" ]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "already up to date ($NEW_SHA) - nothing to do"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$OLD_SHA..$NEW_SHA")
+          printf '%s\n' "$CHANGED" | sed 's|^|  upstream change: |'
+
+          # Blocking: the hook patchset that is applied to the kernel tree by hand.
+          PATCHES=$(printf '%s\n' "$CHANGED" | grep -E '^kernel_patches/[^/]+\.patch$' || true)
+          # Vendored verbatim into the tree.
+          KERNEL_SIDE=$(printf '%s\n' "$CHANGED" \
+            | grep -E '^kernel_patches/(fs/susfs\.c|include/linux/susfs\.h|include/linux/susfs_def\.h)$' || true)
+
+          if [ -n "$PATCHES" ]; then
+            printf '%s\n' "$PATCHES" > "$RUNNER_TEMP/patch-changes.txt"
+            git log --oneline "$OLD_SHA..$NEW_SHA" > "$RUNNER_TEMP/patch-log.txt"
+            echo "patch_changed=true" >> "$GITHUB_OUTPUT"
+            echo "::error::core SuSFS patchset changed upstream - manual review required, nothing pushed"
+            exit 1
+          fi
+
+          if [ -z "$KERNEL_SIDE" ]; then
+            echo "kernel_side_changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::upstream commits do not touch kernel-side SuSFS files - no commit needed"
+            {
+              echo "### SuSFS upstream delta"
+              echo "- vendored: \`$OLD_SHA\`"
+              echo "- upstream: \`$NEW_SHA\`"
+              echo "- upstream commits do not touch \`kernel_patches/fs/susfs.c\` or"
+              echo "  \`kernel_patches/include/linux/susfs*.h\`; the marker is left at"
+              echo "  \`$OLD_SHA\` on purpose (no noisy commit, and the range keeps being"
+              echo "  checked for a real kernel-side change)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "kernel_side_changed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### SuSFS upstream delta"
+            echo "- vendored: \`$OLD_SHA\`"
+            echo "- upstream: \`$NEW_SHA\`"
+            echo "- kernel-side files touched:"
+            printf '%s\n' "$KERNEL_SIDE" | sed 's|^|- `|; s|$|`|'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Vendor upstream SuSFS kernel-side files
+        id: vendor
+        if: steps.upstream.outputs.kernel_side_changed == 'true'
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/susfs/kernel_patches"
+          [ -f "$SRC/fs/susfs.c" ] || { echo "::error::upstream has no kernel_patches/fs/susfs.c"; exit 1; }
+
+          cp -f "$SRC/fs/susfs.c" fs/susfs.c
+          for h in susfs.h susfs_def.h; do
+            if [ -f "$SRC/include/linux/$h" ]; then
+              cp -f "$SRC/include/linux/$h" "include/linux/$h"
+            else
+              echo "::notice::upstream does not ship include/linux/$h - keeping the in-tree copy"
+            fi
+          done
+          printf '%s\n' "${{ steps.upstream.outputs.new_sha }}" > "$SUSFS_SHA_FILE"
+
+          # Nothing actually changed in the kernel-side sources? Then a commit
+          # would be pure noise (marker only), so drop it and stay conservative:
+          # the marker keeps pointing at OLD_SHA and the range is re-checked next
+          # run. The tree must be clean before that exit.
+          if git diff --quiet -- fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; then
+            git checkout -- "$SUSFS_SHA_FILE"
+            echo "no_effective_change=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::upstream touched the kernel-side SuSFS files but their content is identical - nothing to commit"
+            exit 0
+          fi
+          echo "no_effective_change=false" >> "$GITHUB_OUTPUT"
+          git diff --stat -- fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h "$SUSFS_SHA_FILE"
+
+      # Hard gate: the synced tree must still carry every critical Rodin patch,
+      # the gki_defconfig invariants and a parsed workflow set. On failure the
+      # working tree is thrown away so nothing half-synced can be pushed.
+      - name: CI guard (scripts/ci-guard.py --pre-build)
+        id: guard
+        if: steps.upstream.outputs.kernel_side_changed == 'true'
+        run: |
+          set -euo pipefail
+          # check-workflows.py needs PyYAML; the runner usually has it.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          if ! python3 scripts/ci-guard.py --pre-build; then
+            git checkout -- .
+            echo "::error::ci-guard rejected the synced SuSFS tree - working tree restored, nothing pushed"
+            exit 1
+          fi
+          echo "synced tree passes ci-guard"
+
+      - name: Commit and push
+        id: commit
+        if: steps.upstream.outputs.kernel_side_changed == 'true'
+        run: |
+          set -euo pipefail
+          git add -A -- fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h "$SUSFS_SHA_FILE"
+          if git diff --cached --quiet; then
+            echo "no_changes=true" >> "$GITHUB_OUTPUT"
+            echo "no staged SuSFS change - nothing to commit"
+            exit 0
+          fi
+          git commit -m "susfs: sync fs/susfs.c and headers to susfs4ksu ${{ steps.upstream.outputs.new_sha8 }}"
+          git push origin "HEAD:$KERNEL_BRANCH"
+          {
+            echo "### Result"
+            echo "- SuSFS kernel side synced to \`simonpunk/susfs4ksu@${{ steps.upstream.outputs.new_sha }}\` (\`$SUSFS_BRANCH\`)"
+            echo "- pushed to \`$KERNEL_BRANCH\`"
+            echo "- nightly-pipeline.yml builds this tree once, after every component sync"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: File tracking issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.upstream.outputs.patch_changed }}" = "true" ]; then
+            TITLE="$PATCH_ISSUE_TITLE"
+            SEARCH="auto-sync SuSFS core patchset updated in:title"
+            {
+              echo "Upstream \`simonpunk/susfs4ksu@$SUSFS_BRANCH\` changed its **core patchset** since the"
+              echo "vendored commit \`${{ steps.upstream.outputs.old_sha }}\` (upstream tip"
+              echo "\`${{ steps.upstream.outputs.new_sha }}\`)."
+              echo ""
+              echo "**Nothing was committed or pushed.** The sync deliberately refuses to re-apply"
+              echo "the hook patch over the merged Rodin tree, because those hooks touch frozen GKI"
+              echo "structures (\`struct address_space\`, \`struct super_block\`, SELinux blobs) and a"
+              echo "blind re-apply silently moves the ABI the vendor modules are compiled against."
+              echo ""
+              echo "### Changed patch file(s)"
+              echo '```'
+              head -50 "$RUNNER_TEMP/patch-changes.txt" 2>/dev/null || echo "<list unavailable>"
+              echo '```'
+              echo "### Upstream commits in the range"
+              echo '```'
+              head -50 "$RUNNER_TEMP/patch-log.txt" 2>/dev/null || echo "<log unavailable>"
+              echo '```'
+              echo ""
+              echo "### What to do"
+              echo "1. Read \`kernel_patches/50_add_susfs_in_gki-android15-6.6.patch\` and port the hook"
+              echo "   changes onto this tree by hand (MERGE-GUIDE.md methodology)."
+              echo "2. Re-run \`scripts/ci-guard.py --pre-build\` **and** a full build with"
+              echo "   \`--post-build\` (frozen GKI ABI) before releasing."
+              echo "3. Then update \`fs/.susfs-upstream-sha\` to the reviewed upstream commit."
+            } > /tmp/issue-body.md
+          else
+            TITLE="$ISSUE_TITLE"
+            SEARCH="auto-sync SuSFS sync failed in:title"
+            {
+              echo "The [sync-susfs run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) failed."
+              echo "**Nothing was committed or pushed.** Common causes:"
+              echo "- \`scripts/ci-guard.py --pre-build\` rejected the synced tree (critical Rodin patch,"
+              echo "  gki_defconfig invariant, README parity or a broken workflow file)"
+              echo "- the upstream SuSFS layout changed (\`kernel_patches/fs/susfs.c\` gone)"
+              echo "- the vendored commit in \`fs/.susfs-upstream-sha\` disappeared upstream (force-push)"
+              echo "- GitLab was unreachable, or the push to \`$KERNEL_BRANCH\` was rejected"
+              echo ""
+              echo "The failed step is the first red step in the run log above."
+            } > /tmp/issue-body.md
+          fi
+          echo "" >> /tmp/issue-body.md
+          echo "[Run log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> /tmp/issue-body.md
+          cat /tmp/issue-body.md >> "$GITHUB_STEP_SUMMARY"
+          HAS_ISSUES=$(gh api "repos/${{ github.repository }}" --jq '.has_issues' 2>/dev/null || echo "false")
+          if [ "$HAS_ISSUES" != "true" ]; then
+            echo "::warning::Repository issues are disabled (has_issues=$HAS_ISSUES); details recorded in step summary."
+            exit 0
+          fi
+          EXISTING=$(gh issue list --state open --search "$SEARCH" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            echo "Issue #$EXISTING already tracks this failure - adding a comment."
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md || true
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body-file /tmp/issue-body.md

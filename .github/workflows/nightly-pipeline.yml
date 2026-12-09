@@ -1,0 +1,86 @@
+name: nightly-pipeline
+
+# The ONE scheduled entry point of the whole pipeline.
+#
+# Why an orchestrator instead of four scheduled syncs + workflow_run chaining:
+# a chain reacts to every single sync. If the LTS merge lands first, the kernel
+# is compiled and published immediately, then BakaSU lands and triggers another
+# 45-minute build, then SuSFS another, then NoMount another - four Releases per
+# night, three of them carrying a half-updated tree. Here all four component
+# syncs run in strict order first and build-kernel.yml runs AT MOST ONCE at the
+# end, so every Release is a consistent snapshot of all four components.
+#
+# Failure behaviour:
+#   - each stage is `if: always()`, so a failing/blocked sync (conflict, ci-guard
+#     rejection, changed SuSFS core patchset, ...) does NOT stop the remaining
+#     syncs and does NOT stop the build of whatever was cleanly pushed;
+#   - the sync workflows push nothing when they fail and open/comment on their
+#     own tracking issue, so a red stage is already actionable on its own;
+#   - build-kernel.yml's own `gate` job then decides whether the resulting tip
+#     needs a build at all (it skips when the tip was already released, or when
+#     the only new commits are docs/CI).
+#
+# Manual use: run any single component or the build on its own via
+# Actions -> <workflow> -> Run workflow. Those workflows keep
+# `workflow_dispatch`, but nothing is scheduled outside this file.
+#
+# Permissions: this is a superset of every called workflow (contents: write,
+# issues: write, actions: read). GitHub requires caller permissions to be >=
+# callee permissions. The only secrets involved are the optional AI_API_KEY /
+# AI_API_BASE / AI_MODEL used for Release-note highlights; they are forwarded to
+# build-kernel.yml with `secrets: inherit` and never written into the repository.
+
+on:
+  schedule:
+    # daily 02:20 UTC+8 (18:20 UTC). The whole chain is sequential, so the exact
+    # minute only decides when the night's single build starts.
+    - cron: '20 18 * * *'
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "Force a kernel rebuild even if this branch tip was already built and released"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+# Never let two nightly chains (or a manual run racing the schedule) touch the
+# same branch at once.
+concurrency:
+  group: nightly-pipeline-bsp-rodin-v-oss-bp
+  cancel-in-progress: false
+
+jobs:
+  sync-lts:
+    uses: ./.github/workflows/sync-android15-6.6-lts.yml
+
+  sync-bakasu:
+    needs: [sync-lts]
+    if: always()
+    uses: ./.github/workflows/sync-resukisu.yml
+
+  sync-susfs:
+    needs: [sync-bakasu]
+    if: always()
+    uses: ./.github/workflows/sync-susfs.yml
+
+  sync-nomount:
+    needs: [sync-susfs]
+    if: always()
+    uses: ./.github/workflows/sync-nomount.yml
+
+  # One build for the whole night, after every component sync has settled.
+  build-and-release:
+    needs: [sync-lts, sync-bakasu, sync-susfs, sync-nomount]
+    if: always()
+    uses: ./.github/workflows/build-kernel.yml
+    # The Release-notes highlights need the three AI_* repository secrets. They
+    # are passed by reference only (never committed): without them
+    # scripts/gen-release-notes.py falls back to a deterministic changelog, so a
+    # fork or a manual run without secrets still produces a complete Release.
+    secrets: inherit
+    with:
+      force: ${{ inputs.force_build || false }}

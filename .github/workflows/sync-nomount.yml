@@ -1,0 +1,274 @@
+name: sync-nomount
+
+# Land the in-kernel NoMount path-redirection driver from maxsteeel/nomount.
+#
+# Scope: ONLY the kernel module sources, never the userspace metamodule:
+#   kernel/src/nomount.c  -> fs/nomount/nomount.c
+#   kernel/src/nomount.h  -> fs/nomount/nomount.h
+#   kernel/src/Makefile   -> fs/nomount/Makefile
+#   kernel/LICENSE        -> fs/nomount/LICENSE
+# fs/nomount/Kconfig is OURS and is never overwritten: upstream's copy carries a
+# `default y`, which would turn the subsystem on behind gki_defconfig's back.
+#
+# Protocol safety: the driver and the released metamodule zip talk over a fixed
+# interface version, `NOMOUNT_BASE_VERSION` in kernel/src/nomount.h. The zip is
+# built by upstream CI and is NOT rebuilt here, so the kernel side must never
+# outrun it:
+#   - master's NOMOUNT_BASE_VERSION == released tag's -> follow master (picks up
+#     kernel bugfixes that keep the same protocol, e.g. #129)
+#   - otherwise -> stay exactly on the released tag's commit
+# The choice and the release tag are recorded in fs/nomount/.upstream-meta, and
+# build-kernel.yml bundles the zip of that exact tag into the Release.
+#
+# Rules:
+#   - already up to date    -> exit 0, nothing pushed
+#   - nothing changed       -> exit 0, nothing pushed
+#   - sources/meta changed  -> ci-guard --pre-build, then commit+push
+#   - ci-guard rejects      -> working tree restored, push nothing, open issue
+#   - no usable release zip -> push nothing, open issue
+# NOTE: this workflow never compiles. nightly-pipeline.yml runs the four component
+# syncs in order and then calls build-kernel.yml exactly once.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+  issues: write
+
+# Serialize with the other component syncs (all of them push the same branch).
+concurrency:
+  group: kernel-bsp-rodin-v-oss-bp
+  cancel-in-progress: false
+
+env:
+  KERNEL_BRANCH: bsp-rodin-v-oss-bp
+  NOMOUNT_REPO: maxsteeel/nomount
+  NOMOUNT_URL: https://github.com/maxsteeel/nomount.git
+  NOMOUNT_META: fs/nomount/.upstream-meta
+  ISSUE_TITLE: "[auto-sync] NoMount sync failed - manual attention needed"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kernel branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.KERNEL_BRANCH }}
+          fetch-depth: 1
+
+      - name: Git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve released metamodule and matching kernel source
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -f "$NOMOUNT_META" ] || { echo "::error::$NOMOUNT_META is missing"; exit 1; }
+
+          OLD_TAG=$(sed -n 's/^NOMOUNT_TAG=//p' "$NOMOUNT_META" | head -n1)
+          OLD_SHA=$(sed -n 's/^NOMOUNT_SHA=//p' "$NOMOUNT_META" | head -n1)
+          OLD_BASE=$(sed -n 's/^NOMOUNT_BASE_VERSION=//p' "$NOMOUNT_META" | head -n1)
+          echo "currently vendored: tag=${OLD_TAG:-<none>} sha=${OLD_SHA:-<none>} driver=${OLD_BASE:-<none>}"
+
+          # 1) The userspace half must exist as a published, stable Release: the
+          #    zip built from it is what we ship next to the kernel.
+          REL_TAG=$(gh api "repos/$NOMOUNT_REPO/releases/latest" --jq '.tag_name')
+          echo "latest upstream release: $REL_TAG"
+          # jq (via gh --jq) is used instead of python -c here on purpose: a
+          # multi-line python -c body cannot be indented inside a YAML block
+          # scalar (the indentation would become a Python IndentationError, and
+          # a column-0 body terminates the scalar and breaks the whole file).
+          ZIP_ASSETS=$(gh api "repos/$NOMOUNT_REPO/releases/latest" \
+                         --jq '[.assets[] | select(.name | test("^NoMount-.*\\.zip$"))] | length')
+          if [ "${ZIP_ASSETS:-0}" -lt 1 ]; then
+            echo "::error::release $REL_TAG of $NOMOUNT_REPO publishes no NoMount-*.zip metamodule - refusing to follow it"
+            exit 1
+          fi
+
+          # 2) Kernel side: full clone (small repo, tags needed for REL_TAG).
+          git clone --quiet "$NOMOUNT_URL" "$RUNNER_TEMP/nomount"
+          cd "$RUNNER_TEMP/nomount"
+          git fetch --quiet --tags --force origin '+refs/tags/*:refs/tags/*'
+
+          REL_SHA=$(git rev-parse --verify "refs/tags/$REL_TAG^{commit}")
+          MASTER_SHA=$(git rev-parse --verify "origin/master^{commit}")
+
+          base_version() { # $1 = commit-ish, prints NOMOUNT_BASE_VERSION
+            git show "$1:kernel/src/nomount.h" 2>/dev/null \
+              | sed -n 's/^#define[[:space:]]\{1,\}NOMOUNT_BASE_VERSION[[:space:]]\{1,\}"\([^"]*\)".*$/\1/p' \
+              | head -n1
+          }
+
+          REL_BASE=$(base_version "$REL_SHA")
+          MASTER_BASE=$(base_version "$MASTER_SHA")
+          echo "released $REL_TAG: $REL_SHA (driver $REL_BASE)"
+          echo "master           : $MASTER_SHA (driver $MASTER_BASE)"
+          [ -n "$REL_BASE" ] || { echo "::error::cannot read NOMOUNT_BASE_VERSION from kernel/src/nomount.h at $REL_TAG"; exit 1; }
+          [ -n "$MASTER_BASE" ] || { echo "::error::cannot read NOMOUNT_BASE_VERSION from kernel/src/nomount.h on master"; exit 1; }
+
+          # 3) Never outrun the released metamodule's protocol version.
+          if [ "$MASTER_BASE" = "$REL_BASE" ]; then
+            TARGET_SHA="$MASTER_SHA"
+            TARGET_BASE="$MASTER_BASE"
+            echo "master keeps driver version $MASTER_BASE -> following master (kernel bugfixes, same protocol)"
+          else
+            TARGET_SHA="$REL_SHA"
+            TARGET_BASE="$REL_BASE"
+            echo "::notice::master moved to driver version $MASTER_BASE but $REL_TAG still ships $REL_BASE - staying on the released tag's commit"
+          fi
+
+          {
+            echo "rel_tag=$REL_TAG"
+            echo "target_sha=$TARGET_SHA"
+            echo "target_sha8=$(git rev-parse --short=8 "$TARGET_SHA")"
+            echo "target_base=$TARGET_BASE"
+            echo "old_tag=$OLD_TAG"
+            echo "old_sha=$OLD_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$TARGET_SHA" = "$OLD_SHA" ] && [ "$REL_TAG" = "$OLD_TAG" ]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "already up to date ($REL_TAG @ $TARGET_SHA) - nothing to do"
+            exit 0
+          fi
+
+          {
+            echo "### NoMount upstream delta"
+            echo "- release: \`$REL_TAG\`"
+            echo "- kernel source commit: \`$TARGET_SHA\` (\`$TARGET_BASE\`)"
+            echo "- previously vendored: \`${OLD_TAG:-<none>}\` @ \`${OLD_SHA:-<none>}\`"
+            echo "- metamodule zip to bundle: \`$REL_TAG\` assets of $NOMOUNT_REPO"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Vendor kernel-side NoMount sources
+        id: vendor
+        if: steps.upstream.outputs.up_to_date != 'true'
+        run: |
+          set -euo pipefail
+          NM="$RUNNER_TEMP/nomount"
+          git -C "$NM" checkout --quiet --force "${{ steps.upstream.outputs.target_sha }}"
+
+          for f in nomount.c nomount.h Makefile; do
+            [ -f "$NM/kernel/src/$f" ] || { echo "::error::upstream kernel/src/$f is missing - layout changed"; exit 1; }
+            cp -f "$NM/kernel/src/$f" "fs/nomount/$f"
+          done
+          if [ -f "$NM/kernel/LICENSE" ]; then
+            cp -f "$NM/kernel/LICENSE" fs/nomount/LICENSE
+          else
+            echo "::notice::upstream kernel/LICENSE is missing - keeping the in-tree copy"
+          fi
+          # fs/nomount/Kconfig is intentionally NOT copied: upstream ships
+          # `default y`, this tree must be switched on by gki_defconfig only.
+          if grep -qE '^[[:space:]]+default[[:space:]]+y' "$NM/kernel/src/Kconfig"; then
+            echo "::notice::upstream Kconfig still carries 'default y' - in-tree Kconfig kept as is"
+          fi
+
+          # The recorded protocol version must be the one actually vendored.
+          BASE=$(sed -n 's/^#define[[:space:]]\{1,\}NOMOUNT_BASE_VERSION[[:space:]]\{1,\}"\([^"]*\)".*$/\1/p' fs/nomount/nomount.h | head -n1)
+          [ -n "$BASE" ] || { echo "::error::cannot read NOMOUNT_BASE_VERSION from the vendored fs/nomount/nomount.h"; exit 1; }
+          if [ "$BASE" != "${{ steps.upstream.outputs.target_base }}" ]; then
+            echo "::error::vendored nomount.h says driver $BASE but the resolver expected ${{ steps.upstream.outputs.target_base }}"
+            exit 1
+          fi
+
+          {
+            echo "NOMOUNT_REPO=$NOMOUNT_REPO"
+            echo "NOMOUNT_TAG=${{ steps.upstream.outputs.rel_tag }}"
+            echo "NOMOUNT_SHA=${{ steps.upstream.outputs.target_sha }}"
+            echo "NOMOUNT_BASE_VERSION=$BASE"
+          } > "$NOMOUNT_META"
+          cat "$NOMOUNT_META"
+
+          if git diff --quiet -- fs/nomount/; then
+            echo "no_changes=true" >> "$GITHUB_OUTPUT"
+            echo "no kernel-side NoMount change - nothing to commit"
+            exit 0
+          fi
+          echo "no_changes=false" >> "$GITHUB_OUTPUT"
+          git diff --stat -- fs/nomount/
+
+      # Hard gate: the landed tree must keep every critical Rodin patch, the
+      # gki_defconfig invariants, the metadata contracts and a parsed workflow
+      # set. On failure the working tree is thrown away so nothing is pushed.
+      - name: CI guard (scripts/ci-guard.py --pre-build)
+        id: guard
+        if: steps.upstream.outputs.up_to_date != 'true' && steps.vendor.outputs.no_changes != 'true'
+        run: |
+          set -euo pipefail
+          # check-workflows.py needs PyYAML; the runner usually has it.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          if ! python3 scripts/ci-guard.py --pre-build; then
+            git checkout -- .
+            echo "::error::ci-guard rejected the synced NoMount tree - working tree restored, nothing pushed"
+            exit 1
+          fi
+          echo "synced tree passes ci-guard"
+
+      - name: Commit and push
+        id: commit
+        if: steps.upstream.outputs.up_to_date != 'true' && steps.vendor.outputs.no_changes != 'true'
+        run: |
+          set -euo pipefail
+          git add -A -- fs/nomount/
+          if git diff --cached --quiet; then
+            echo "no staged NoMount change - nothing to commit"
+            exit 0
+          fi
+          if git diff --cached --quiet -- fs/nomount/nomount.c fs/nomount/nomount.h fs/nomount/Makefile fs/nomount/LICENSE; then
+            git commit -m "fs/nomount: track $NOMOUNT_REPO ${{ steps.upstream.outputs.rel_tag }} (kernel source unchanged)"
+          else
+            git commit -m "fs/nomount: sync $NOMOUNT_REPO to ${{ steps.upstream.outputs.rel_tag }} (${{ steps.upstream.outputs.target_sha8 }})"
+          fi
+          git push origin "HEAD:$KERNEL_BRANCH"
+          {
+            echo "### Result"
+            echo "- NoMount kernel side synced to \`${{ steps.upstream.outputs.target_sha }}\` (driver version \`${{ steps.upstream.outputs.target_base }}\`)"
+            echo "- bundled metamodule zip: release \`${{ steps.upstream.outputs.rel_tag }}\` of \`$NOMOUNT_REPO\`"
+            echo "- pushed to \`$KERNEL_BRANCH\`"
+            echo "- nightly-pipeline.yml builds this tree once, after every component sync"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: File tracking issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "The [sync-nomount run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) failed."
+            echo "**Nothing was committed or pushed.** Common causes:"
+            echo "- the latest \`$NOMOUNT_REPO\` release publishes no \`NoMount-*.zip\` metamodule asset"
+            echo "- upstream moved \`kernel/src/nomount.h\` / \`kernel/src/nomount.c\` (layout change)"
+            echo "- the vendored \`NOMOUNT_BASE_VERSION\` does not match the landed \`fs/nomount/nomount.h\`"
+            echo "  (the kernel must never outrun the released metamodule's protocol version)"
+            echo "- \`scripts/ci-guard.py --pre-build\` rejected the synced tree"
+            echo ""
+            echo "The failed step is the first red step in the run log above."
+            echo ""
+            echo "Currently recorded in \`$NOMOUNT_META\`:"
+            echo '```'
+            cat "$NOMOUNT_META" 2>/dev/null || echo "<unreadable>"
+            echo '```'
+          } > /tmp/issue-body.md
+          echo "" >> /tmp/issue-body.md
+          echo "[Run log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> /tmp/issue-body.md
+          cat /tmp/issue-body.md >> "$GITHUB_STEP_SUMMARY"
+          HAS_ISSUES=$(gh api "repos/${{ github.repository }}" --jq '.has_issues' 2>/dev/null || echo "false")
+          if [ "$HAS_ISSUES" != "true" ]; then
+            echo "::warning::Repository issues are disabled (has_issues=$HAS_ISSUES); details recorded in step summary."
+            exit 0
+          fi
+          EXISTING=$(gh issue list --state open --search "auto-sync NoMount failed in:title" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            echo "Issue #$EXISTING already tracks this failure - adding a comment."
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md || true
+            exit 0
+          fi
+          gh issue create --title "$ISSUE_TITLE" --body-file /tmp/issue-body.md
