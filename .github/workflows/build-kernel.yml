@@ -85,9 +85,13 @@ jobs:
   # commit. Skip the build when the branch tip is already built and released.
   gate:
     runs-on: ubuntu-latest
+    # Note: inside a reusable workflow (`workflow_call`), GitHub inherits the
+    # caller's `github.event_name` (e.g. `schedule` for nightly-pipeline.yml),
+    # so `schedule` MUST be listed here or nightly runs silently skip gate/build.
     if: |
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call'
+      github.event_name == 'workflow_call' ||
+      github.event_name == 'schedule'
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
       tip_sha: ${{ steps.decide.outputs.tip_sha }}

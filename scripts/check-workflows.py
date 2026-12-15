@@ -166,8 +166,10 @@ CONTRACTS: dict[str, dict] = {
         "triggers_required": ("workflow_dispatch", "workflow_call"),
         "forbids_triggers": ("schedule", "workflow_run"),
         "requires": (
-            # reachable both manually and from the orchestrator
+            # reachable both manually and from the scheduled/manual orchestrator
+            # (reusable workflows inherit the caller's github.event_name)
             "github.event_name == 'workflow_call'",
+            "github.event_name == 'schedule'",
             "inputs.force",
             "dwarves",
             # component 2: BakaSU manager APKs come from the pinned commit

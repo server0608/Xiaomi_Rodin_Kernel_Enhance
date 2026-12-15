@@ -32,9 +32,9 @@ name: nightly-pipeline
 
 on:
   schedule:
-    # daily 02:20 UTC+8 (18:20 UTC). The whole chain is sequential, so the exact
-    # minute only decides when the night's single build starts.
-    - cron: '20 18 * * *'
+    # daily 02:37 UTC+8 (18:37 UTC, off-peak odd minute to avoid :00/:20/:30 queue drops).
+    # The whole chain is sequential, so the exact minute only decides when the night's single build starts.
+    - cron: '37 18 * * *'
   workflow_dispatch:
     inputs:
       force_build:
