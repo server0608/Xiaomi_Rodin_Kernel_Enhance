@@ -504,3 +504,22 @@ definition {
   `if: always()`，构建必须 `needs` 全部四段，caller 必须 `secrets: inherit`。
 - 本批次没有改动任何仍会影响内核产物的源码（`fs/nomount` 除外），`gki_defconfig`
   只多了 `CONFIG_NOMOUNT=y`。
+
+---
+
+## 第七批：2026-12-15 SuSFS 上游符号表同步（`d04eb3ae` → `d7351e7b`，Issue #1）
+
+- 上游：`simonpunk/susfs4ksu@gki-android15-6.6` 提交 `d7351e7bafb92a4e4ada170c96311ddb7a9b1815`
+  （`kernel & KernelSU: Sync with upstrea and update symbol list`）。因变动触及
+  `kernel_patches/50_add_susfs_in_gki-android15-6.6.patch`，`sync-susfs.yml` 按设计
+  拒绝自动覆写并创建 Issue #1。
+- 人工审计结果：**零内核钩子改动、零冻结结构体改动**。`50_add_susfs_in_gki-android15-6.6.patch`
+  仅修改宿主机构建工具 `scripts/kallsyms.c` 的编译期隐藏符号名单（520 → 564 项，
+  新增 49 个 `susfs_*`/`ksu_*` 符号，移除 `g`/`g_watch` 等 5 个过短或过期名）；
+  `fs/susfs.c` 仅将文件内静态变量 `g`/`g_watch` 改名为
+  `susfs_fsnotify_group`/`susfs_watch_dir_data_media_0`（`KernelSU/10_enable_susfs_for_ksu.patch`
+  仅面向原版 `tiann/KernelSU`，与本树 BakaSU 无关）。
+- 验证：本地增量编译通过，`ci-guard.py --pre-build`（11/11）与 `--post-build`（5/5）
+  全绿；`abi-guard.py --use-stg`（3264/3329）与基线比对（10,845/10,845）零差异；
+  `.tmp_vmlinux.kallsyms2.S` 中残留 `susfs` 符号由 25 个降至 8 个。
+- 审计结论：**合入**（同步更新 `fs/.susfs-upstream-sha` 至 `d7351e7b...`）。
