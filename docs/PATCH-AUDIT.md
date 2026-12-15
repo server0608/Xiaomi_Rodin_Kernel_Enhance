@@ -600,3 +600,46 @@ definition {
    结构 `struct rcu_segcblist` 从 120B 扩为 152B，直接破坏
    `android/abi_gki_aarch64.stg`，且与 `CONFIG_RCU_LAZY=y`/`CONFIG_RCU_NOCB_CPU=y`
    路径强耦合，不可拆分为单项移植。
+
+---
+
+## 第九批：2026-12-15 主线回移审计批次 9（5 个补丁）
+
+基线与分支：继续在测试分支 `test/6.6.164-backports`（接第八批尾提交
+`f41aeb205674`）上逐项原子合入，不改动基线分支 `bsp-rodin-v-oss-bp`、不 push。
+本节只追加记录，不改动前八批内容。完整审计材料见
+`.local/notes/backport-audit-batch9-20261215.md` 与交叉复核
+`.local/notes/chatgpt-review-batch9-20261215.md`。
+
+### 已合入的 5 个补丁
+
+| # | 本地提交 | 上游提交 | 文件 | 适配说明 |
+|---|----------|----------|------|----------|
+| 1 | `be14a28f6d67` | `103142868af5a61bc0399ebe71a4dca50d48ff43` | `mm/filemap.c` | `__filemap_add_folio()`：将 `!huge` 的 `NR_FILE_PAGES` / `NR_FILE_THPS` 统计从 `xas_lock_irq` 锁内移出至 `if (xas_error(&xas)) goto error;` 之后、`trace_mm_filemap_add_to_page_cache(folio);` 之前；因脱离锁保护且处于可抢占上下文，将 `__lruvec_stat_mod_folio()` 替换为 IRQ-safe 的 `lruvec_stat_mod_folio()`。 |
+| 2 | `26f18ea1fcff` | `e1c345582c97` | `mm/filemap.c` | `filemap_get_read_batch()`：完全按上游修改，进入 `rcu_read_lock()` 前先检查 `if (index > max) return;`；循环内移除冗余 `xas.xa_index > max` 判断（保留 `xa_is_value(folio)` 与 `xas_retry()`）；在 `xas_advance(&xas, folio_next_index(folio) - 1);` 后新增 `if (xas.xa_index >= max) break;`。 |
+| 3 | `623cefed0af3` | `32cd1afeca96076bf2408c61f552d98e3de94884` | `mm/filemap.c` | `filemap_get_folios_contig()`：适配 6.6.164 hugetlb 逻辑——在 `rcu_read_lock()` 前增加 `if (*start > end) return 0;`；循环条件移除 `xas.xa_index <= end`；在 `xas_advance(&xas, folio_next_index(folio) - 1);` 后增加 `if (xas.xa_index >= end) break;`；完整保留 6.6 原有 `!folio_batch_add()` 路径及 `update_start:` 路径中的 `folio_test_hugetlb(folio)` 步进与 `out:` 处的 `rcu_read_unlock()` 位置。 |
+| 4 | `2b7e9c2eb646` | `a643a82e27eeb681cff6f8c1270eb565579d6157` | `mm/memory.c` | `set_pte_range()`：在 CoW 分支 `VM_BUG_ON_FOLIO(nr != 1, folio);` 之后、`folio_add_new_anon_rmap(folio, vma, addr, RMAP_EXCLUSIVE);` 之前，当 `mm_tlb_flush_pending(vma->vm_mm)` 为真时调用 `flush_tlb_page(vma, addr)`，消除并发 zap 延迟 TLB flush 导致的新旧页映射不一致风险。 |
+| 5 | `3d5aae1c9086` | `fca59a2dd0b8ce55ad090707ec425d6d37b8b932` | `net/ipv4/tcp_input.c`, `net/ipv4/tcp_output.c` | 干净应用上游补丁：`tcp_set_xmit_timer()` 在调用 `tcp_schedule_loss_probe(sk, true)` 前增加 `!tcp_sk(sk)->packets_out ||` 短路检查，同时从 `tcp_schedule_loss_probe()` 内移除 `!tp->packets_out ||` 冗余判断（`tcp_write_xmit()` 在 `sent_pkts > 0` 时已保证 `packets_out > 0`）。 |
+
+### 锁定约束与 ABI 校验
+
+- `arch/arm64/configs/gki_defconfig` 未修改。
+- `android/abi_gki_aarch64.stg` 未修改，未改动任何冻结 GKI 结构体。
+- 构建验证：`ci-guard.py --pre-build`（11/11）、`ksu_susfs_compat.py`、`check-workflows.py`（6/6）通过；增量构建 `Image Image.lz4` 成功且 `kernel.release` 无 `-dirty`；对 `mm/filemap.c`、`mm/memory.c`、`net/ipv4/tcp_input.c`、`net/ipv4/tcp_output.c` 无新增编译告警。
+- 构建后 `ci-guard.py --post-build`（5/5，含 `--use-stg` 3264/3329）与 `scripts/abi-guard.py`（基线比对 10,845/10,845，0 差异）全部通过。
+
+### ChatGPT 交叉复核结论
+
+- 复核结论：`103142868a` / `a643a82e27` / `fca59a2dd0` 为 PASS；`e1c345582c` / `32cd1afeca` 为 WARN（提示严格按上游索引边界适配并保留 6.6 hugetlb 处理）；`752a0d1d48` 为 **REJECT**。
+- 采纳意见：
+  - `103142868a`：确认 `folio` 锁与 page-cache 引用保证 `folio->mapping` / `folio_memcg` 生命周期安全，且统计必须位于 `xas_error(&xas)` 检查之后；使用 IRQ-safe `lruvec_stat_mod_folio()` 换取缩短 `xa_lock` 临界区。
+  - `e1c345582c` 与 `32cd1afeca`：保留 `xas_retry()` 路径并在 `xas_advance()` 之后判定 `>= max` / `>= end`；`filemap_get_folios_contig()` 严格保留 6.6 `folio_test_hugetlb(folio)` 步进与现有 RCU 临界区结构。
+  - `a643a82e27`：保留在 `folio_add_new_anon_rmap()` 之前 flush，避免在 PTL 下出现 stale TLB 窗口。
+  - `fca59a2dd0`：仅在 `tcp_set_xmit_timer()` 保留外部 `packets_out` 判空，不修改 `tcp_write_xmit()`。
+  - `752a0d1d48`：采纳 REJECT 意见，不单独合入。
+
+### 已排除的 2 个候选（及原因）
+
+1. `0e05a469c29400eb6e35448ce7318581688a1806` — **ALREADY_APPLIED（no-op）**：其核心改动（costly `__GFP_NORETRY` 清除 `__GFP_DIRECT_RECLAIM`）已通过 Android LTS  cherry-pick `cf9e8e1ae904365e99f8493bf99c308eab573738` 进入本树基线（6.6.164 不存在 `defrag_mode`），无需重复合入。
+2. `752a0d1d483e9479f5c59519256fd190139d0b39` — **REJECT / SKIP_OR_DEFER**：仅针对 `flush_tlb_page()` 硬编码 level 3 TTL hint 在上游已被确认存在回归（`b7d9d2e3a8ab`："arm64: mm: __ptep_set_access_flags must hint correct TTL"，hugetlb/THP 路径通过 `pmdp_set_access_flags()` -> `__ptep_set_access_flags()` -> `__flush_tlb_page()` 传入 PMD/PUD 页表项导致 `check_hugetlb_options` 死锁）；同时 6.6.164 缺乏上游新 TLB API（`__do_flush_tlb_range`/`TLBF_*`），单独回移存在真实回归风险，予以排除。
+
