@@ -313,6 +313,7 @@
   __tasklet_schedule
   tasklet_setup
   tasklet_unlock_wait
+  timer_shutdown_sync
   unregister_inet6addr_notifier
   unregister_inetaddr_notifier
   __usecs_to_jiffies
