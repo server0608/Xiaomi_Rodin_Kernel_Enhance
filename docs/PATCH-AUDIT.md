@@ -523,3 +523,80 @@ definition {
   全绿；`abi-guard.py --use-stg`（3264/3329）与基线比对（10,845/10,845）零差异；
   `.tmp_vmlinux.kallsyms2.S` 中残留 `susfs` 符号由 25 个降至 8 个。
 - 审计结论：**合入**（同步更新 `fs/.susfs-upstream-sha` 至 `d7351e7b...`）。
+
+---
+
+## 第八批：2026-12-15 主线回移审计批次 8（6 个补丁）
+
+基线与分支：从 `bsp-rodin-v-oss-bp`（`d3eadb1b9841`）新建
+`test/6.6.164-backports`（不改动基线分支、不 push）。本节只追加记录，
+不改动前七批内容。完整审计材料见 `.local/notes/backport-audit-20261215.md`
+与交叉复核 `.local/notes/chatgpt-review-20261215.md`。
+
+### 已合入的 6 个补丁
+
+| # | 本地提交 | 上游提交 | 文件 | 适配说明 |
+|---|----------|----------|------|----------|
+| 1 | `ac87052e8c94` | `ca13678be3c2a07a903210d92c1ad8f4a9bf1c66` | `mm/vmscan.c` | `shrink_folio_list()` 中保持 `trace_android_vh_folio_trylock_set(folio)` 在 `try_to_unmap()` 之前不变；在其后对 dirty folio 立即 `try_to_unmap_flush_dirty()`，删除 `pageout()` 前的旧 flush 与 5 行注释。修复 stale writable TLB 数据损坏。 |
+| 2 | `e4105f61f115` | `3cf41edc2067de9265f9f58b905317723c59a0c7` | `mm/vmscan.c` | `balance_pgdat()` 保留本地 `pgdat->kswapd_failures` 为普通 `int`（不转 `atomic_t`），条件改为 `if (!sc.nr_reclaimed && !boosted)`。避免 boosted reclaim 失败累加导致 kswapd 停止。 |
+| 3 | `5dae341e9a61` | `526660b950a425b9d32798703b839e3c08cdf81b` | `mm/vmscan.c` | 适配本地 `try_to_inc_min_seq(struct lruvec *, bool can_swap)` 签名：新增 `seq_inc_flag`，在 `min_seq[type]++` 后置位，在两个 type 循环之后、`if (can_swap)` 合并逻辑之前，若未递增则直接返回 `success`（此时为 false）。 |
+| 4 | `2e81681463a4` | `7ef28e8b81426375ddec0f1c1459767cc9b2df2c` | `mm/zsmalloc.c` | 适配 6.6 的 `pool->lock` / `struct page` / `class_stat_dec` / `cache_free_zspage(pool, zspage)` API：拆出 `__free_zspage_lockless()`；`zs_free()` 在锁内 `trylock_zspage` 成功后 `remove_zspage()` 并更新 `ZS_OBJS_ALLOCATED`，解锁后再释放页面并 `atomic_long_sub(pool->pages_allocated)`；失败仍 `kick_deferred_free()`；保留 `free_zspage()` 供 `zs_compact()` / `async_free_zspage()` 使用。不引入 `zpdesc`/per-class lock。 |
+| 5 | `3c8fb0992f73` | `c8d7d8951baad1e88a285148ced25a6173a70c00` | `kernel/sched/fair.c` | `update_idle_cpu_scan()` 干净应用上游补丁：`y *= max(llc_weight, 32);` 并加 `y = min_t(u64, y, llc_weight);`，使小 LLC 系统按 32 CPU 规模放大 SIS_UTIL 扫描深度。 |
+| 6 | `00296d1d157f` | `fcec2a198957e52f76519be369245cad73d02fb2` | `arch/arm64/lib/{memcmp,strcmp,strlen,strncmp,strnlen}.S` | 干净应用上游补丁，仅删除 `__AARCH64EB__` 大端死代码分支（共 +8/-163）。本地 `gki_defconfig` 未启用 `CONFIG_CPU_BIG_ENDIAN`；构建后对 5 个 `.o` 的 `llvm-objdump -d` 做前后比对，LE 指令逐行一致。 |
+
+### 锁定约束与 ABI 校验
+
+- `arch/arm64/configs/gki_defconfig` 未修改（未打开 DEBUG_SPINLOCK / PROVE_LOCKING / KASAN 等）。
+- `android/abi_gki_aarch64.stg` 未修改，未改动任何冻结 GKI 结构体。
+- 构建验证：`ci-guard.py --pre-build`、`ksu_susfs_compat.py`、`check-workflows.py`
+  通过；增量构建 `Image Image.lz4` 成功且 `kernel.release` 无 `-dirty`；对
+  `mm/vmscan.c`、`mm/zsmalloc.c`、`kernel/sched/fair.c`、`arch/arm64/lib/*.S`
+  无新增编译告警。
+- 构建后 `ci-guard.py --post-build`（5/5，含 `--use-stg`）与
+  `scripts/abi-guard.py`（`.stg` 3264/3329，基线 10,845/10,845，0 差异）全部通过。
+
+### ChatGPT 交叉复核结论
+
+- 复核结论：`ca13678be3` / `3cf41edc20` / `526660b950` / `fcec2a1989` 为 PASS；
+  `7ef28e8b81` 与 `c8d7d8951b` 为 WARN，需独立专项测试后合入。
+- 采纳意见：
+  - `ca13678be3`：保留 Android vendor hook 原有顺序，仅移动 flush；
+  - `3cf41edc20`：保留普通 `int` 适配，不引入 `atomic_t`；
+  - `526660b950`：按上游 `seq_inc_flag` 方案移植，不额外添加跨 type 不变量断言；
+  - `7ef28e8b81`：保留“锁内摘除并更新对象统计、锁外释放页面并更新页面统计”两阶段，
+    不合并回锁内；确认 `class` 为 `pool->size_class[]` 持久指针、`pages_per_zspage`
+    不可变，锁外读取安全；`trylock_zspage` 保持页面锁协议；
+  - `c8d7d8951b`：保留上游最小改动，后续需在设备上对调度延迟/待机能耗做 A/B 实测；
+  - `fcec2a1989`：保留 5 个 `.S` 目标文件 LE 反汇编前后对比结果。
+- 后续建议：按复核意见对 zram 并发读写/压缩迁移/设备销毁与 kswapd boost 场景做
+  专项回归测试（测试配置应与发布配置分离，避免 debug/KASAN 影响功耗性能数据）。
+
+### 已排除的 7 个候选（及原因）
+
+1. `74d9aa0d8e98adde5a56e80ab68184244a97f66b` — **SKIP_OR_DEFER**：补丁明确
+   只针对传统 active/inactive LRU，`reclaimable_anon_is_low()` 在
+   `lru_gen_enabled()` 时直接返回 false；本树硬锁定 MGLRU（`CONFIG_LRU_GEN=y` +
+   `CONFIG_LRU_GEN_ENABLED=y` 且拒绝关闭），且已有本地 Android vendor hook
+   `trace_android_vh_can_reclaim_anon_pages` 覆盖该场景，实际为运行期 no-op。
+2. `3865301dc58aec2ab77651bdbf1e55352f50a608` — **SKIP_OR_DEFER**：优化目标是传统
+   LRU 的 `shrink_inactive_list()`/`shrink_active_list()` 与 `lru_note_cost_unlock_irq()`
+   锁释放组合；本树 MGLRU eviction 不走这两个扫描入口，且上游后续 `7b9f4e5f8101`
+   已整体重构该 API，单独改动 6.6 LRU 锁管理无收益。
+3. `306170e7ea66d1f261b03ce5531f7b54f624e367` — **SKIP_OR_DEFER**：目标缺陷在
+   `6cbdd9726fb5` 之后的新 MGLRU 代码（`lru_gen_folio_seq`/`folio_set_lru_refs`）；
+   6.6.164 不存在这些结构，且本地 `evict_folios()` 已对 rejected folio 清除
+   `LRU_REFS_MASK | LRU_REFS_FLAGS`，缺陷不存在。
+4. `f7bf5cd5b5f2b13fe2361860880c4e214c08b440` — **CLEAN_PORT（已应用）**：已通过
+   Android `android15-6.6-lts` 的 `310bde7082ad` 进入本树基线，
+   `lookup_size_class()` 已存在，无需重复移植。
+5. `9909b088b1f0b913aa318605544a38bbd25e9abf` — **SKIP_OR_DEFER**：依赖 per-class
+   `class->lock` 拆分、`struct zpdesc` 全面转换与 64 位无锁 handle 编码链，6.6.164
+   仍是旧 `struct page` + `pool->lock` + `OBJ_TAG_BITS`，非轻量回移，风险过大。
+6. `59e88952a82706bb330063353964d8a2525c3428` — **SKIP_OR_DEFER**：依赖
+   `9909b088b1` 与 `64bd0197ae0c` 的 `class->lock` 前置，无法独立成立。
+7. `ec5ee5417b00278fa050b38d878b76f1365420fb` — **SKIP_OR_DEFER**：需要完整 7 提交
+   RCU 系列（含 `736084507faa`/`fb5c815f12b5`/`60b54875bd0b`/`aaca360ebb04`/
+   `942b3e8f3f3f`/`318606106c61`/`fde2b18817e4`）；其中前置 `fb5c815f12b5` 将冻结
+   结构 `struct rcu_segcblist` 从 120B 扩为 152B，直接破坏
+   `android/abi_gki_aarch64.stg`，且与 `CONFIG_RCU_LAZY=y`/`CONFIG_RCU_NOCB_CPU=y`
+   路径强耦合，不可拆分为单项移植。
