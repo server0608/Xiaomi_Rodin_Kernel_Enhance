@@ -39,7 +39,7 @@ Tuning aims for a **balanced blend of responsiveness and battery life** — gain
 ### Stability Fixes
 - **Fixed the `6.6.162+` Camera hard-freeze**: silently skips loading the stock closed-source `mkp.ko` (MediaTek Kernel Patch Protection) while returning success to `insmod` so vendor first-stage init proceeds normally. That blob embeds stock-kernel fixmap constants that desync on `6.6.162+`, corrupting `swapper_pg_dir[259]` and causing CamX's large `vmalloc` allocation to trigger a translation fault followed by a GenieZone EL1 dabt (`FAR 0xfedcba9876543210`). See upstream analysis in [`omajili-manbu#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17) and full notes in [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7.
 - Fixed probabilistic boot hangs while keeping binary compatibility with 270+ prebuilt vendor `.ko` modules.
-- Includes 17 individually audited upstream backports across scheduling, memory migration, and networking.
+- Includes **28** individually audited and cross-reviewed upstream backports across scheduling, memory/page-cache/ZRAM, `arm64`, and networking.
 
 ---
 
@@ -47,9 +47,9 @@ Tuning aims for a **balanced blend of responsiveness and battery life** — gain
 
 | Component | Current Version / Pin | Notes |
 |---|---|---|
-| **Linux Kernel** | **6.6.164 LTS** (AOSP `android15-6.6-lts` @ `807d8c34a74f`) | Includes `mkp`/`zram`/`zsmalloc` load-skip & 17 upstream backports |
-| **Root** | **BakaSU `v4.2.0-rc3`** (`ed3c9830` / Version Code `35306` / UAPI 6) | Use the matching manager APK from the same Release |
-| **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `d04eb3ae`) | Build-time `symbol_hide` + SELinux 55/56 enhancements |
+| **Linux Kernel** | **6.6.164 LTS** (AOSP `android15-6.6-lts` @ `807d8c34a74f`) | Includes `mkp`/`zram`/`zsmalloc` load-skip & 28 upstream backports |
+| **Root** | **BakaSU `v4.2.0-rc3`** (`ee6f4c6d` / Version Code `35308` / UAPI 6) | Use the matching manager APK from the same Release |
+| **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `d7351e7b`) | Build-time `symbol_hide` (564 entries) + SELinux 55/56 enhancements |
 | **Metamodule** | **NoMount `v2.3.1`** (`6849f00`, built-in driver protocol `v23`) | Zero-mount VFS redirection, no LKM needed |
 | **ABI Guard** | Frozen `.stg` (3,329 types) + local baseline (10,845 types) | Enforced on every build to protect vendor `.ko` layout compatibility |
 
@@ -68,7 +68,7 @@ Each [Release](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/release
 
 ## Automated CI/CD & Quality Gates
 
-Updates run through a **single sequential orchestrator** ([`.github/workflows/nightly-pipeline.yml`](.github/workflows/nightly-pipeline.yml), daily at `02:20` UTC+8 or via manual dispatch), preventing duplicate builds and half-updated Releases:
+Updates run through a **single sequential orchestrator** ([`.github/workflows/nightly-pipeline.yml`](.github/workflows/nightly-pipeline.yml), daily at `02:37` UTC+8 or via manual dispatch), preventing duplicate builds and half-updated Releases:
 
 ```text
 sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-kernel (single build at the end)
@@ -86,10 +86,10 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 
 ## Included Upstream Backports
 
-All 17 candidates below were individually audited, minimized, ABI-checked, and hardware-tested (a green build is never treated as an independent A/B benchmark):
+All **28** candidates below were individually audited, minimized, ABI-checked, and hardware-tested (full audit & exclusion log in [docs/PATCH-AUDIT.md](docs/PATCH-AUDIT.md); a green build is never treated as an independent A/B benchmark):
 
 <details>
-<summary>Expand all 17 included backports</summary>
+<summary>Expand all 28 included backports</summary>
 
 **Scheduling (`sched/fair`)**
 - `sched/fair: Fix cpu_util runnable_avg arithmetic`
@@ -105,6 +105,7 @@ All 17 candidates below were individually audited, minimized, ABI-checked, and h
 - `sched/fair: optimize the PLACE_LAG when se->vlag is zero`
 - `sched/fair: Update overutilized detection`
 - `sched/balance: Skip unnecessary updates to idle load balancer's flags`
+- `sched/fair: Expand SIS_UTIL scan depth for small LLC system`
 
 **Scheduling / idle**
 - `sched: idle: Optimize the generic idle loop by removing needless memory barrier`
@@ -112,11 +113,23 @@ All 17 candidates below were individually audited, minimized, ABI-checked, and h
 **Frequency scaling** (inert on this device: MTK's `cpufreq_sugov_ext` module is the active governor)
 - `cpufreq/sched: Explicitly synchronize limits_changed flag handling`
 
-**Memory**
+**Memory / Page Cache / ZRAM (`mm`)**
 - `mm/migrate: report RCU-tasks quiescent states in migrate_pages_batch()`
+- `mm/vmscan: flush deferred writable TLB entries before unlocking the folio`
+- `mm/vmscan: skip increasing kswapd_failures when reclaim was boosted`
+- `mm/mglru: stop try_to_inc_min_seq() if min_seq[type] has not increased`
+- `mm/zsmalloc: drop pool->lock before freeing zspage in zs_free()` (adapted from `7ef28e8b81`)
+- `mm: filemap: move lruvec accounting outside the xarray lock`
+- `mm/filemap: reduce unnecessary xarray lookups when read cached pages`
+- `mm/filemap: reduce unnecessary xarray lookups in filemap_get_folios_contig()`
+- `mm: flush stale TLB entries before installing a CoW'ed folio`
 
 **Networking**
 - `net/sched: fq: add overflow bounds to quantum and initial quantum`
+- `tcp: reduce calls to tcp_schedule_loss_probe()`
+
+**Architecture (`arm64`)**
+- `arm64: lib: Assume a little-endian kernel in optimised string routines`
 
 </details>
 
@@ -133,7 +146,7 @@ All 17 candidates below were individually audited, minimized, ABI-checked, and h
 
 ## Branches
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (hardware-verified: `6.6.164` + `mkp` skip + BakaSU `35306` + SuSFS `v2.4.0` + NoMount `v2.3.1` + automated CI/CD)
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (hardware-verified: `6.6.164` + `mkp` skip + BakaSU `35308` + SuSFS `v2.4.0` + NoMount `v2.3.1` + 28 upstream backports + automated CI/CD)
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — archived diagnostic branches preserving the `6.6.162/163` camera-freeze investigation (fixed on main; kept for reference)
 
 ## Documentation & Support

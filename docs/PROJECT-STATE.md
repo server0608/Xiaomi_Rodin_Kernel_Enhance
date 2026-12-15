@@ -1,6 +1,6 @@
 # 项目状态台账
 
-> 最后更新：2026-12-09
+> 最后更新：2026-12-16
 > 本文件记录**客观事实**（版本、提交、配置），决策理由见
 > [`PATCH-AUDIT.md`](PATCH-AUDIT.md)，硬约束见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -14,13 +14,14 @@
 | 内核版本 | **6.6.164**（`android15-6.6-lts` @ `807d8c34a74f`，实机验证可正常开机并开相机） |
 | AOSP 合并基线 | `android15-6.6-lts` @ `807d8c34a74f`（Linux 6.6.164，本地合并提交 `52adee3dc567`） |
 | 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.164`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
-| SuSFS | **v2.4.0** 内核侧同步至 `d04eb3ae`（上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，取代本地 `bf06cb0ce5b4`） |
-| BakaSU | **`ed3c9830`**（`v4.2.0-rc3`，Version Code **35306**） |
+| SuSFS | **v2.4.0** 内核侧同步至 `d7351e7b`（`d3eadb1b9841`，含编译期 564 项符号隐藏表与静态 fsnotify 变量改名） |
+| BakaSU | **`ee6f4c6d`**（`v4.2.0-rc3`，Version Code **35308**，`18fda38b60e8`） |
 | NoMount | **v2.3.1**（`maxsteeel/nomount` `6849f00`，驱动版本 **23**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
+| 上游 Backport | 累计 **28 项**（含 2026-12-15 第 8/9 批新增 11 项，全部实机验证 + 双 ABI 零漂移） |
 | 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
 主分支 `bsp-rodin-v-oss-bp` 当前为实机验证组合：
-**6.6.164（`mkp` 装载跳过）+ SuSFS v2.4.0（`d04eb3ae`）+ BakaSU `ed3c9830`（35306）
+**6.6.164（`mkp` 装载跳过 + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `ee6f4c6d`（35308）
 + NoMount v2.3.1（`6849f00`）**。
 
 2026-12-09 的升级批次（`52adee3dc567` LTS 6.6.164 + `284e86dfd09c` SuSFS `d04eb3ae`
@@ -147,7 +148,7 @@
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `nightly-pipeline.yml` | 定时 `20 18 * * *`（02:20 UTC+8）+ 手动 | **唯一的定时入口**：串行编排 `sync-lts → sync-bakasu → sync-susfs → sync-nomount → build-and-release` |
+| `nightly-pipeline.yml` | 定时 `37 18 * * *`（02:37 UTC+8）+ 手动 | **唯一的定时入口**：串行编排 `sync-lts → sync-bakasu → sync-susfs → sync-nomount → build-and-release`（`144c35cac9bd` 切至奇数分钟并修复 `build-kernel.yml` `gate.if` 透传 `schedule`） |
 | `sync-android15-6.6-lts.yml` | `workflow_call` + 手动 | 合并 AOSP ACK 基线 |
 | `sync-resukisu.yml` | `workflow_call` + 手动 | 同步 BakaSU 并保持兼容修复 |
 | `sync-susfs.yml` | `workflow_call` + 手动 | 同步 SuSFS 内核侧（`fs/susfs.c` + uapi 头），推进 `fs/.susfs-upstream-sha`；上游 `kernel_patches/*.patch` 变动时停下开 review issue |

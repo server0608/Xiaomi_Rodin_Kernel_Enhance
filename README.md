@@ -39,7 +39,7 @@
 ### 稳定性修复
 - **彻底解决 `6.6.162+` 开相机整机死机**：装载期静默跳过原厂闭源 `mkp.ko`（MediaTek Kernel Patch Protection），`insmod` 返回成功以免阻塞首阶段加载器。该闭源模块内置原厂 fixmap 窗口常量，在 `6.6.162+` 布局变化后会污染 `swapper_pg_dir[259]`，导致 CamX 申请 `vmalloc` 时触发页表错误并被 GenieZone Hypervisor（`FAR 0xfedcba9876543210`）拉崩整机（同源分析见 [`omajili-manbu#17`](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/issues/17)，完整排障记录见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md) §9.7）。
 - 修复概率性开机卡死并维持 270+ 个原厂闭源 `.ko` 模块的二进制兼容。
-- 精选并合入 17 项经过逐条审计的上游调度、内存与网络修复。
+- 精选并合入 **28 项**经过逐条审计与交叉复核的上游调度、内存 / 页缓存、ZRAM、`arm64` 与网络修复。
 
 ---
 
@@ -47,9 +47,9 @@
 
 | 板块 | 当前版本 / 基线 | 说明 |
 |---|---|---|
-| **Linux 内核** | **6.6.164 LTS**（AOSP `android15-6.6-lts` @ `807d8c34a74f`） | 含 `mkp` / `zram` / `zsmalloc` 跳过与 17 项上游 Backport |
-| **Root 方案** | **BakaSU `v4.2.0-rc3`**（`ed3c9830` / Version Code `35306` / UAPI 6） | 请搭配同一 Release 中的官方 Manager |
-| **隐藏框架** | **SuSFS `v2.4.0`**（`simonpunk/susfs4ksu` @ `d04eb3ae`） | 含编译期 `symbol_hide` 与 SELinux 55/56 增强 |
+| **Linux 内核** | **6.6.164 LTS**（AOSP `android15-6.6-lts` @ `807d8c34a74f`） | 含 `mkp` / `zram` / `zsmalloc` 跳过与 28 项上游 Backport |
+| **Root 方案** | **BakaSU `v4.2.0-rc3`**（`ee6f4c6d` / Version Code `35308` / UAPI 6） | 请搭配同一 Release 中的官方 Manager |
+| **隐藏框架** | **SuSFS `v2.4.0`**（`simonpunk/susfs4ksu` @ `d7351e7b`） | 含编译期 `symbol_hide`（564 项）与 SELinux 55/56 增强 |
 | **零挂载元模块** | **NoMount `v2.3.1`**（`6849f00`，内置驱动协议 `v23`） | 零挂载点 VFS 重定向，无需 LKM |
 | **ABI 门禁** | 冻结 `.stg`（3,329 类型）+ 本地基线（10,845 类型） | 每次构建强制比对，防止破坏原厂 `.ko` 结构体布局 |
 
@@ -68,7 +68,7 @@
 
 ## 自动化 CI/CD 与质量门禁
 
-仓库采用**单总控串行流水线**（[`.github/workflows/nightly-pipeline.yml`](.github/workflows/nightly-pipeline.yml)，每日 `02:20` UTC+8 自动执行，也支持手动一键触发），杜绝多工作流并发重复编译与半成品发布：
+仓库采用**单总控串行流水线**（[`.github/workflows/nightly-pipeline.yml`](.github/workflows/nightly-pipeline.yml)，每日 `02:37` UTC+8 自动执行，也支持手动一键触发），杜绝多工作流并发重复编译与半成品发布：
 
 ```text
 sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-kernel（合并全部更新，仅编 1 次）
@@ -86,10 +86,10 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 
 ## 已合入的上游 Backport
 
-以下 17 项上游修复均按“单 patch 审计 → 最小改动 → ABI 校验 → 实机验证”流程逐条合入（编译通过不等同于独立 A/B 测试，验证范围见各次构建记录）：
+以下 **28 项**上游修复均按“单 patch 审计 → 最小改动 → ABI 校验 → 实机验证”流程逐条合入（完整审计与排除记录见 [docs/PATCH-AUDIT.md](docs/PATCH-AUDIT.md)；编译通过不等同于独立 A/B 测试）：
 
 <details>
-<summary>展开查看全部 17 项 Backport 列表</summary>
+<summary>展开查看全部 28 项 Backport 列表</summary>
 
 **调度（`sched/fair`）**
 - `sched/fair: Fix cpu_util runnable_avg arithmetic`
@@ -105,6 +105,7 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 - `sched/fair: optimize the PLACE_LAG when se->vlag is zero`
 - `sched/fair: Update overutilized detection`
 - `sched/balance: Skip unnecessary updates to idle load balancer's flags`
+- `sched/fair: Expand SIS_UTIL scan depth for small LLC system`
 
 **调度 / 空闲**
 - `sched: idle: Optimize the generic idle loop by removing needless memory barrier`
@@ -112,11 +113,23 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 **调频**（本机实际调频器为 MTK `cpufreq_sugov_ext` 模块，此项不生效）
 - `cpufreq/sched: Explicitly synchronize limits_changed flag handling`
 
-**内存**
+**内存 / 页缓存 / ZRAM（`mm`）**
 - `mm/migrate: report RCU-tasks quiescent states in migrate_pages_batch()`
+- `mm/vmscan: flush deferred writable TLB entries before unlocking the folio`
+- `mm/vmscan: skip increasing kswapd_failures when reclaim was boosted`
+- `mm/mglru: stop try_to_inc_min_seq() if min_seq[type] has not increased`
+- `mm/zsmalloc: drop pool->lock before freeing zspage in zs_free()`（适配自 `7ef28e8b81`）
+- `mm: filemap: move lruvec accounting outside the xarray lock`
+- `mm/filemap: reduce unnecessary xarray lookups when read cached pages`
+- `mm/filemap: reduce unnecessary xarray lookups in filemap_get_folios_contig()`
+- `mm: flush stale TLB entries before installing a CoW'ed folio`
 
 **网络**
 - `net/sched: fq: add overflow bounds to quantum and initial quantum`
+- `tcp: reduce calls to tcp_schedule_loss_probe()`
+
+**架构（`arm64`）**
+- `arm64: lib: Assume a little-endian kernel in optimised string routines`
 
 </details>
 
@@ -133,7 +146,7 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 
 ## 分支说明
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（实机验证：`6.6.164` + `mkp` 跳过 + BakaSU `35306` + SuSFS `v2.4.0` + NoMount `v2.3.1` + 自动化 CI/CD）
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（实机验证：`6.6.164` + `mkp` 跳过 + BakaSU `35308` + SuSFS `v2.4.0` + NoMount `v2.3.1` + 28 项上游 Backport + 自动化 CI/CD）
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — 历史排查存档分支（记录 `6.6.162/163` 相机死机定位过程，根因已彻底修复，仅供追溯）
 
 ## 文档与反馈
