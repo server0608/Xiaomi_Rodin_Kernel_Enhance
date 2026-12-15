@@ -22,6 +22,10 @@
 #include <linux/shmem_fs.h>
 #include <linux/cleancache.h>
 #include <linux/rmap.h>
+#include <linux/uaccess.h>
+#ifdef CONFIG_ARM64
+#include <asm/virt.h>
+#endif
 #include "internal.h"
 
 #undef CREATE_TRACE_POINTS
@@ -226,6 +230,49 @@ static int try_folio_split_or_unmap(struct folio *folio)
 }
 
 /*
+ * Return true if the folio is at risk of being inaccessible, that is if the
+ * folio is pinned while pKVM is enabled.
+ */
+static bool folio_maybe_hyp_protected(struct folio *folio)
+{
+#ifdef CONFIG_ARM64
+	if (!is_pkvm_initialized())
+		return false;
+
+	return folio_test_swapbacked(folio) && folio_maybe_dma_pinned(folio);
+#else
+	return false;
+#endif
+}
+
+static void truncate_zero_range(struct folio *folio, size_t offset, size_t length)
+{
+	bool zeroed = false;
+	const void *zeroes;
+
+	if (!folio_maybe_hyp_protected(folio)) {
+		folio_zero_range(folio, offset, length);
+		return;
+	}
+
+	zeroes = page_address(ZERO_PAGE(0));
+	while (length) {
+		size_t len = min_t(size_t, length, PAGE_SIZE - offset_in_page(offset));
+		void *kaddr = kmap_local_folio(folio, offset);
+
+		if (!copy_to_kernel_nofault(kaddr, zeroes, len))
+			zeroed = true;
+
+		kunmap_local(kaddr);
+
+		offset += len;
+		length -= len;
+	}
+	if (zeroed)
+		flush_dcache_folio(folio);
+}
+
+/*
  * Handle partial folios.  The folio may be entirely within the
  * range if a split has raced with us.  If not, we zero the part of the
  * folio that's within the [start, end] range, and then split the folio if
@@ -263,7 +310,7 @@ bool truncate_inode_partial_folio(struct folio *folio, loff_t start, loff_t end)
 	 * doing a complex calculation here, and then doing the zeroing
 	 * anyway if the page split fails.
 	 */
-	folio_zero_range(folio, offset, length);
+	truncate_zero_range(folio, offset, length);
 
 	cleancache_invalidate_page(folio->mapping, &folio->page);
 	if (folio_needs_release(folio))
