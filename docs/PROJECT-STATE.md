@@ -11,17 +11,17 @@
 | 设备 | Redmi Turbo 4 / POCO X7 Pro，代号 `rodin` |
 | 系统 | HyperOS 3 / HyperOS 4（实测含 `OS4.0.0.15.XPTCNXM` / Android 17） |
 | GKI 世代 | `android15-6.6`（命名指内核分支，非设备 Android 版本） |
-| 内核版本 | **6.6.164**（`android15-6.6-lts` @ `807d8c34a74f`，实机验证可正常开机并开相机） |
-| AOSP 合并基线 | `android15-6.6-lts` @ `807d8c34a74f`（Linux 6.6.164，本地合并提交 `52adee3dc567`） |
-| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.164`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
+| 内核版本 | **6.6.165**（`android15-6.6-lts` @ `212c9ae8e217`；`6.6.164` + 28 项 Backport 已实机验证，`6.6.165` 已通过 CI 全量构建与冻结 ABI 门禁） |
+| AOSP 合并基线 | `android15-6.6-lts` @ `212c9ae8e217`（Linux 6.6.165，合并提交 `bfa54058dd0a`） |
+| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.165`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
 | SuSFS | **v2.4.0** 内核侧同步至 `d7351e7b`（`d3eadb1b9841`，含编译期 564 项符号隐藏表与静态 fsnotify 变量改名） |
-| BakaSU | **`ee6f4c6d`**（`v4.2.0-rc3`，Version Code **35308**，`18fda38b60e8`） |
+| BakaSU | **`963810b7`**（`v4.2.0-rc3`，`KSU_LOCAL_VERSION = 4609`，Version Code **35309**，`4a06f52d47ab`） |
 | NoMount | **v2.3.1**（`maxsteeel/nomount` `6849f00`，驱动版本 **23**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
 | 上游 Backport | 累计 **28 项**（含 2026-12-15 第 8/9 批新增 11 项，全部实机验证 + 双 ABI 零漂移） |
 | 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
-主分支 `bsp-rodin-v-oss-bp` 当前为实机验证组合：
-**6.6.164（`mkp` 装载跳过 + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `ee6f4c6d`（35308）
+主分支 `bsp-rodin-v-oss-bp` 当前组合：
+**6.6.165（`mkp` 装载跳过 + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `963810b7`（35309）
 + NoMount v2.3.1（`6849f00`）**。
 
 2026-12-09 的升级批次（`52adee3dc567` LTS 6.6.164 + `284e86dfd09c` SuSFS `d04eb3ae`
@@ -110,17 +110,15 @@
 | 本地提交 | `5029f1d845df` |
 | 目的 | 拦截 Android userspace（`init.rc`）对 sysctl 的覆写 |
 
-相关待评估：`fd63409b669f`（`net/sched: fq: add overflow bounds to quantum`）——
-超大 MTU 导致 `quantum == 0` 进而 `fq_dequeue()` 死循环。属健壮性修复，
-非性能项，尚未纳入。
+相关修复：`fd63409b669f`（`net/sched: fq: add overflow bounds to quantum`，6.6 对应提交 `709f34f7c28d`）已作为 §2.2 第 15 项纳入；`fca59a2dd0b8`（`tcp: reduce calls to tcp_schedule_loss_probe()`）已于 2026-12-15 第 9 批纳入（详见 [`PATCH-AUDIT.md`](PATCH-AUDIT.md)）。
 
 ## 5. Root 方案（BakaSU + SuSFS）
 
 | 项 | 值 |
 |---|---|
-| 内核模块 | BakaSU（ReSukiSU 分支），commit `ed3c9830`（`KSU_LOCAL_VERSION = 4606`） |
-| 版本号 | **35306**（`KSU_VERSION = 30000 + 4606 + 700`），UAPI 6 |
-| SuSFS | **2.4.0**，内核侧同步至 `d04eb3ae`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`），上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复（见 §9.7） |
+| 内核模块 | BakaSU（ReSukiSU 分支），commit `963810b7`（`KSU_LOCAL_VERSION = 4609`） |
+| 版本号 | **35309**（`KSU_VERSION = 30000 + 4609 + 700`），UAPI 6 |
+| SuSFS | **2.4.0**，内核侧同步至 `d7351e7b`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`，编译期 564 项符号隐藏表；上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，见 §9.7） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
 | NoMount | `v2.3.1`（`maxsteeel/nomount` `6849f00`，驱动版本 `23`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
@@ -174,7 +172,7 @@
 **管理器版本锁定**：CI 只打包与内核模块**同一提交**的官方 manager APK，
 避免版本错配。伪装版仅在当次上游构建提供时附带。
 
-Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>`（当前主分支为 `v6.6.164-403Forbidden-gf384d135169c`）。
+Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>-<UTC时间戳>`（最新 Release 为 `v6.6.165-403Forbidden-g4a06f52d47ab-20261216-0149`）。
 每个 Release 捆绑**三个资产**：AnyKernel3 内核包 + 同一提交的 manager APK +
 与树内驱动版本匹配的 NoMount metamodule zip（NoMount 驱动已内建，metamodule 只提供
 userspace 侧，无需额外加载 LKM）。Release 说明由 `scripts/gen-release-notes.py` 生成：
@@ -231,7 +229,7 @@ userspace 侧，无需额外加载 LKM）。Release 说明由 `scripts/gen-relea
 - [x] 分成独立提交（保留上游 commit 溯源）
 - [ ] 长期观察：待机电流、唤醒响应、Root/模块/相机/充电/指纹
 - [ ] 从设备拉取厂商 `.ko`，跑一次完整 CRC 基线，建立出厂 ABI 指纹
-- [ ] 补齐中文 README 的 backport 数量（当前写的是 9 个，实际 17 个）
+- [x] 补齐双语 README 的 backport 数量与明细（已同步至 28 项）
 
 ## 9.5 实机功耗排查记录（2026-11-09）
 
