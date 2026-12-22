@@ -11,6 +11,7 @@
 #include <linux/io.h>
 #include <linux/hugetlb.h>
 #include <linux/interval_tree_generic.h>
+#include <linux/pagemap.h>
 #include <linux/sched/signal.h>
 #include <trace/events/kvm.h>
 #include <asm/pgalloc.h>
@@ -1659,6 +1660,26 @@ static int pkvm_relax_perms(struct kvm_vcpu *vcpu, u64 pfn, u64 gfn, u8 order,
 					(void *)prot, false);
 }
 
+/*
+ * Synchronise the folio with truncate_inode_partial_folio(). After this
+ * function returns, the latter will observe the pin on the folio and will
+ * fall back on the host stage-2 fault robust slow path.
+ */
+static int pkvm_sync_folio(struct folio *folio)
+{
+	int ret;
+
+	if (!folio_test_swapbacked(folio))
+		return 0;
+
+	ret = folio_lock_killable(folio);
+	if (ret)
+		return ret;
+	folio_unlock(folio);
+
+	return 0;
+}
+
 static int pkvm_mem_abort(struct kvm_vcpu *vcpu, phys_addr_t *fault_ipa,
 			  struct kvm_memory_slot *memslot, unsigned long hva,
 			  size_t *size)
@@ -1741,6 +1762,12 @@ static int pkvm_mem_abort(struct kvm_vcpu *vcpu, phys_addr_t *fault_ipa,
 	}
 
 	page = pfn_to_page(pfn);
+
+	if (kvm_vm_is_protected(kvm)) {
+		ret = pkvm_sync_folio(page_folio(page));
+		if (ret)
+			goto unpin;
+	}
 
 	ret = account_locked_vm(mm, page_size >> PAGE_SHIFT, true);
 	if (ret)
