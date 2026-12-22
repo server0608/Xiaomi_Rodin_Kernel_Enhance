@@ -3458,6 +3458,7 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
 	struct mem_cgroup *memcg, *old_memcg;
 	struct address_space *mapping = NULL;
 	struct anon_vma *anon_vma = NULL;
+	unsigned int nofs_flags;
 	int extra_pins, ret;
 	pgoff_t end;
 	bool is_hzp;
@@ -3474,6 +3475,14 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
 
 	if (folio_test_writeback(folio))
 		return -EBUSY;
+
+	/*
+	 * We might allocate memory while holding the folio lock. Direct
+	 * reclaim or compaction could try evicting the inode, isolating and
+	 * locking our folio, or wait for writeback on cgroup v1, to then
+	 * deadlock on folio locks.
+	 */
+	nofs_flags = memalloc_nofs_save();
 
 	/*
 	 * switch to folio's memcg as xarray node allocation can happen and
@@ -3640,6 +3649,7 @@ out:
 	/* restore to caller's old_memcg */
 	set_active_memcg(old_memcg);
 	xas_destroy(&xas);
+	memalloc_nofs_restore(nofs_flags);
 
 	if (!folio_can_split(folio)) {
 		count_vm_event(!ret ? THP_SHATTER_PAGE : THP_SHATTER_PAGE_FAILED);
