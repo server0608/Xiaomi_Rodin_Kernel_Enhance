@@ -678,3 +678,23 @@ definition {
 - 实机检查（`Droidspaces v7.6.0`）：**`[MUST HAVE] 10/10`**、**`[RECOMMENDED] 11/11`**、**`[OPTIONAL] 13/15`**（exit code 0，仅刻意关闭的 `CFS_BANDWIDTH` 与 `CGROUP_PIDS` 提示跳过）。
 - 归档回退包：`.local/rollback/1-FLASH-kernel-6.6.166-Droidspaces-NoMount240-SuSFS-d7351e7b-BakaSU35354.zip`（SHA-256：`19b61aaad0a805b1572b1ca6af434a7e9aa26aaf7e9a8b30ed59c89e77e0ff7d`）。
 
+---
+
+## 第十一批：2026-12-29 SuSFS 上游 `94986ea8` 审计与移植（Issue #2）
+
+基线：`bsp-rodin-v-oss-bp` @ `4e236119bfe2`（Linux `6.6.166` + Droidspaces GKI + BakaSU `177b0144`/`35354` + NoMount `v2.4.1` `76dd5490`）。本节只追加记录，不改动前十批内容。
+
+### 审计范围
+
+`simonpunk/susfs4ksu@gki-android15-6.6` `d7351e7b..94986ea8`（共 4 个提交）：
+- `08345608` / `5391c3b9` / `07b2a144`：仅修改 `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`（针对上游 `tiann/KernelSU`，本树采用原生适配的 BakaSU，不适用）。
+- `94986ea8`：`kernel_patches/fs/susfs.c` 与 `kernel_patches/include/linux/susfs*.h` 均**零改动**；`kernel_patches/50_add_susfs_in_gki-android15-6.6.patch` 仅改动 1 个文件 `security/selinux/selinuxfs.c` 的 `sel_open_handle_status()`，将 `fake_status` 读取加上 `READ_ONCE()` / `WRITE_ONCE()`。
+
+### 本树移植细节
+
+- **`security/selinux/selinuxfs.c` (`sel_open_handle_status`)**：
+  - 将 `void *data = fake_status; if (data) { filp->private_data = data; ... }` 更新为单次原子读取 `void *data = READ_ONCE(fake_status); if (data) { WRITE_ONCE(filp->private_data, data); ... }`（相比上游 `if (READ_ONCE(fake_status)) { WRITE_ONCE(filp->private_data, fake_status); }` 避免了对 `fake_status` 的重复读取）；
+  - 将 `if (!fake_status)` 更新为 `if (!READ_ONCE(fake_status))`，与上游一致。
+- **`fs/.susfs-upstream-sha`**：推进至 `94986ea8c162e4ca55ca4be5f4853446cf66e257`。
+- **ABI / 结构体影响**：零结构体改动、零导出符号变更。
+

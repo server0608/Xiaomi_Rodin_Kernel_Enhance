@@ -4,7 +4,7 @@
 [![Base](https://img.shields.io/badge/Base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
 [![Root](https://img.shields.io/badge/Root-BakaSU_35354-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS_v2.4.0-green)](https://gitlab.com/simonpunk/susfs4ksu)
-[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.0-teal)](https://github.com/maxsteeel/nomount)
+[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.1-teal)](https://github.com/maxsteeel/nomount)
 [![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey)](LICENSES)
 
 简体中文 | [English](README.en.md)
@@ -50,8 +50,8 @@
 |---|---|---|
 | **Linux 内核** | **6.6.166 LTS**（AOSP `android15-6.6-lts` @ `560b5a4e0cc5`） | 含 `mkp` / `zram` / `zsmalloc` 跳过、Droidspaces GKI 与 28 项上游 Backport |
 | **Root 方案** | **BakaSU `v1.0.0`**（`177b0144` / Version Code `35354` / UAPI 6） | 请搭配同一 Release 中的官方 Manager |
-| **隐藏框架** | **SuSFS `v2.4.0`**（`simonpunk/susfs4ksu` @ `d7351e7b`） | 含编译期 `symbol_hide`（564 项）与 SELinux 55/56 增强 |
-| **零挂载元模块** | **NoMount `v2.4.0`**（`cd1cc931`，内置驱动协议 `v24`） | 零挂载点 VFS 重定向，无需 LKM |
+| **隐藏框架** | **SuSFS `v2.4.0`**（`simonpunk/susfs4ksu` @ `94986ea8`） | 含编译期 `symbol_hide`（564 项）与 SELinux 55/56 增强 |
+| **零挂载元模块** | **NoMount `v2.4.1`**（`76dd5490`，内置驱动协议 `v24`） | 零挂载点 VFS 重定向，无需 LKM |
 | **ABI 门禁** | 冻结 `.stg`（3,329 类型）+ 本地基线（10,961 类型） | 每次构建强制比对，防止破坏原厂 `.ko` 结构体布局 |
 
 ---
@@ -147,7 +147,7 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 
 ## 分支说明
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（`6.6.166` + `mkp` 跳过 + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.0` + 28 项上游 Backport + 自动化 CI/CD）
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（`6.6.166` + `mkp` 跳过 + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.1` + 28 项上游 Backport + 自动化 CI/CD）
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — 历史排查存档分支（记录 `6.6.162/163` 相机死机定位过程，根因已彻底修复，仅供追溯）
 
 ## 文档与反馈

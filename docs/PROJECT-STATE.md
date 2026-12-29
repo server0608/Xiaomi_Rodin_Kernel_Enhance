@@ -14,16 +14,16 @@
 | 内核版本 | **6.6.166**（`android15-6.6-lts` @ `560b5a4e0cc5`；含 Droidspaces GKI 适配 + 28 项 Backport，已实机验证） |
 | AOSP 合并基线 | `android15-6.6-lts` @ `560b5a4e0cc5`（Linux 6.6.166，合并提交 `19bb1b3b3744`） |
 | 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.166`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
-| SuSFS | **v2.4.0** 内核侧同步至 `d7351e7b`（`d3eadb1b9841`，含编译期 564 项符号隐藏表与静态 fsnotify 变量改名） |
+| SuSFS | **v2.4.0** 内核侧同步至 `94986ea8`（含编译期 564 项符号隐藏表、`selinuxfs.c` `READ_ONCE(fake_status)` 修复与静态 fsnotify 变量改名） |
 | BakaSU | **`177b0144`**（`v1.0.0`，`KSU_LOCAL_VERSION = 4654`，Version Code **35354**，`32da0d4dfb36`） |
-| NoMount | **v2.4.0**（`maxsteeel/nomount` `cd1cc931`，驱动版本 **24**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
+| NoMount | **v2.4.1**（`maxsteeel/nomount` `76dd5490`，驱动版本 **24**，`CONFIG_NOMOUNT=y` 内建，无需 LKM，`4e236119bfe2`） |
 | Droidspaces GKI | **已适配并实机验证**（`include/linux/sched.h` 将 `sysvsem`/`sysvshm` 移至 `ANDROID_KABI_RESERVE(6..8)`，`gki_defconfig` 启用 18 项必需/网络选项，`Droidspaces v7.6.0` 检查 `10/10` MUST、`11/11` RECOMMENDED、`13/15` OPTIONAL） |
 | 上游 Backport | 累计 **28 项**（含 2026-12-15 第 8/9 批新增 11 项，全部实机验证 + 双 ABI 零漂移） |
 | 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
 主分支 `bsp-rodin-v-oss-bp` 当前组合：
-**6.6.166（`mkp` 装载跳过 + Droidspaces GKI + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `177b0144`（35354）
-+ NoMount v2.4.0（`cd1cc931`）**。
+**6.6.166（`mkp` 装载跳过 + Droidspaces GKI + 28 项上游 Backport）+ SuSFS v2.4.0（`94986ea8`）+ BakaSU `177b0144`（35354）
++ NoMount v2.4.1（`76dd5490`）**。
 
 2026-12-09 的升级批次（`52adee3dc567` LTS 6.6.164 + `284e86dfd09c` SuSFS `d04eb3ae`
 + `e4dbac6589f2` NoMount v2.3.1）已实机验证通过：正常开机、相机正常。CI 同时收敛为
@@ -121,10 +121,10 @@
 |---|---|
 | 内核模块 | BakaSU（ReSukiSU 分支），commit `177b0144`（`v1.0.0`，`KSU_LOCAL_VERSION = 4654`） |
 | 版本号 | **35354**（`KSU_VERSION = 30000 + 4654 + 700`），UAPI 6 |
-| SuSFS | **2.4.0**，内核侧同步至 `d7351e7b`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`，编译期 564 项符号隐藏表；上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，见 §9.7） |
+| SuSFS | **2.4.0**，内核侧同步至 `94986ea8`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`，编译期 564 项符号隐藏表、`selinuxfs.c` `READ_ONCE(fake_status)` 修复；上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，见 §9.7） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
-| NoMount | `v2.4.0`（`maxsteeel/nomount` `cd1cc931`，驱动版本 `24`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
+| NoMount | `v2.4.1`（`maxsteeel/nomount` `76dd5490`，驱动版本 `24`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
 
 ### 已解决的三个问题
@@ -175,7 +175,7 @@
 **管理器版本锁定**：CI 只打包与内核模块**同一提交**的官方 manager APK，
 避免版本错配。伪装版仅在当次上游构建提供时附带。
 
-Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>-<UTC时间戳>`（最新 CI Release 为 `v6.6.166-403Forbidden-g32da0d4dfb36-20261227-2310`）。
+Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>-<UTC时间戳>`（最新 CI Release 为 `v6.6.166-403Forbidden-g4e236119bfe2-20261229-0053`）。
 每个 Release 捆绑**三个资产**：AnyKernel3 内核包 + 同一提交的 manager APK +
 与树内驱动版本匹配的 NoMount metamodule zip（NoMount 驱动已内建，metamodule 只提供
 userspace 侧，无需额外加载 LKM）。Release 说明由 `scripts/gen-release-notes.py` 生成：

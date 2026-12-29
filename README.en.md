@@ -4,7 +4,7 @@
 [![Base](https://img.shields.io/badge/Base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
 [![Root](https://img.shields.io/badge/Root-BakaSU_35354-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS_v2.4.0-green)](https://gitlab.com/simonpunk/susfs4ksu)
-[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.0-teal)](https://github.com/maxsteeel/nomount)
+[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.1-teal)](https://github.com/maxsteeel/nomount)
 [![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey)](LICENSES)
 
 [简体中文](README.md) | English
@@ -50,8 +50,8 @@ Tuning aims for a **balanced blend of responsiveness and battery life** — gain
 |---|---|---|
 | **Linux Kernel** | **6.6.166 LTS** (AOSP `android15-6.6-lts` @ `560b5a4e0cc5`) | Includes `mkp`/`zram`/`zsmalloc` load-skip, Droidspaces GKI & 28 backports |
 | **Root** | **BakaSU `v1.0.0`** (`177b0144` / Version Code `35354` / UAPI 6) | Use the matching manager APK from the same Release |
-| **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `d7351e7b`) | Build-time `symbol_hide` (564 entries) + SELinux 55/56 enhancements |
-| **Metamodule** | **NoMount `v2.4.0`** (`cd1cc931`, built-in driver protocol `v24`) | Zero-mount VFS redirection, no LKM needed |
+| **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `94986ea8`) | Build-time `symbol_hide` (564 entries) + SELinux 55/56 enhancements |
+| **Metamodule** | **NoMount `v2.4.1`** (`76dd5490`, built-in driver protocol `v24`) | Zero-mount VFS redirection, no LKM needed |
 | **ABI Guard** | Frozen `.stg` (3,329 types) + local baseline (10,961 types) | Enforced on every build to protect vendor `.ko` layout compatibility |
 
 ---
@@ -147,7 +147,7 @@ All **28** candidates below were individually audited, minimized, ABI-checked, a
 
 ## Branches
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (`6.6.166` + `mkp` skip + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.0` + 28 upstream backports + automated CI/CD)
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (`6.6.166` + `mkp` skip + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.1` + 28 upstream backports + automated CI/CD)
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — archived diagnostic branches preserving the `6.6.162/163` camera-freeze investigation (fixed on main; kept for reference)
 
 ## Documentation & Support

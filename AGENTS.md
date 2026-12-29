@@ -204,14 +204,14 @@ curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/p
 - 已适配 **Droidspaces GKI**（`include/linux/sched.h` 将 `sysvsem`/`sysvshm` 移至 `ANDROID_KABI_RESERVE(6..8)`，`gki_defconfig` 开启 18 项配置，`CFS_BANDWIDTH`/`CGROUP_PIDS`/`DEVTMPFS_MOUNT` 刻意保持关闭；实机 `Droidspaces v7.6.0` 检查 `10/10` MUST、`11/11` RECOMMENDED、`13/15` OPTIONAL）。
 - 已合入 backport **28 个**：9 个早期提交 + 8 个 2026-11-08 批次 + 11 个 2026-12-15 第 8/9 批
   （调度、内存/页缓存/ZRAM、网络、arm64，均已实机验证通过）。
-- Root/隐藏：BakaSU `177b0144`（**35354**，`v1.0.0`）+ SuSFS **v2.4.0** 内核侧 `d7351e7b`
-  （上游已自带 `SUS_TYPE_HLIST` 修复、隔离进程 `uid>=90000` 修复、`selinux_hide` 优化，
+- Root/隐藏：BakaSU `177b0144`（**35354**，`v1.0.0`）+ SuSFS **v2.4.0** 内核侧 `94986ea8`
+  （上游已自带 `SUS_TYPE_HLIST` 修复、隔离进程 `uid>=90000` 修复、`selinux_hide` 优化、`selinuxfs.c` `READ_ONCE(fake_status)` 修复，
   `symbol_hide` 为**编译期**实现，共 564 项）。
-- 内置 **NoMount `v2.4.0`**（`maxsteeel/nomount` `cd1cc931`，驱动版本 `24`，`CONFIG_NOMOUNT=y`）：
+- 内置 **NoMount `v2.4.1`**（`maxsteeel/nomount` `76dd5490`，驱动版本 `24`，`CONFIG_NOMOUNT=y`）：
   VFS 路径重定向，**不改任何结构体与导出符号**。
 - 全部通过 `scripts/abi-guard.py` 校验，冻结 `.stg`（3,329 类型，仅允许 `lib/zstd` 3 个已知 `ZSTD_*` 差异）
   + 本地基线（**10961** 类型）均无漂移。
-- 最新 CI Release：`v6.6.166-403Forbidden-g32da0d4dfb36-20261227-2310`（三资产捆绑：内核 zip + 同提交 manager APK + 匹配的 NoMount metamodule zip）；本地最新实机验证包与回退副本在 `out/` 与 `.local/rollback/`。
+- 最新 CI Release：`v6.6.166-403Forbidden-g4e236119bfe2-20261229-0053`（三资产捆绑：内核 zip + 同提交 manager APK + 匹配的 NoMount metamodule zip）；本地最新实机验证包与回退副本在 `out/` 与 `.local/rollback/`。
 - CI 只有一个定时入口 `nightly-pipeline.yml`（02:37 UTC+8），一次构建一个 Release。
 
 完整台账见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md)。
