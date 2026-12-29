@@ -1,6 +1,6 @@
 # 项目状态台账
 
-> 最后更新：2026-12-16
+> 最后更新：2026-12-29
 > 本文件记录**客观事实**（版本、提交、配置），决策理由见
 > [`PATCH-AUDIT.md`](PATCH-AUDIT.md)，硬约束见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -11,18 +11,19 @@
 | 设备 | Redmi Turbo 4 / POCO X7 Pro，代号 `rodin` |
 | 系统 | HyperOS 3 / HyperOS 4（实测含 `OS4.0.0.15.XPTCNXM` / Android 17） |
 | GKI 世代 | `android15-6.6`（命名指内核分支，非设备 Android 版本） |
-| 内核版本 | **6.6.165**（`android15-6.6-lts` @ `212c9ae8e217`；`6.6.164` + 28 项 Backport 已实机验证，`6.6.165` 已通过 CI 全量构建与冻结 ABI 门禁） |
-| AOSP 合并基线 | `android15-6.6-lts` @ `212c9ae8e217`（Linux 6.6.165，合并提交 `bfa54058dd0a`） |
-| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.165`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
+| 内核版本 | **6.6.166**（`android15-6.6-lts` @ `560b5a4e0cc5`；含 Droidspaces GKI 适配 + 28 项 Backport，已实机验证） |
+| AOSP 合并基线 | `android15-6.6-lts` @ `560b5a4e0cc5`（Linux 6.6.166，合并提交 `19bb1b3b3744`） |
+| 上游状态 | AOSP `android15-6.6-lts` 已推进至 `6.6.166`，本仓库已同步；`6.6.162+` 的相机死机根因是**厂商 `mkp.ko`**，已修复（见 §9.7） |
 | SuSFS | **v2.4.0** 内核侧同步至 `d7351e7b`（`d3eadb1b9841`，含编译期 564 项符号隐藏表与静态 fsnotify 变量改名） |
-| BakaSU | **`963810b7`**（`v4.2.0-rc3`，`KSU_LOCAL_VERSION = 4609`，Version Code **35309**，`4a06f52d47ab`） |
-| NoMount | **v2.3.1**（`maxsteeel/nomount` `6849f00`，驱动版本 **23**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
+| BakaSU | **`177b0144`**（`v1.0.0`，`KSU_LOCAL_VERSION = 4654`，Version Code **35354**，`32da0d4dfb36`） |
+| NoMount | **v2.4.0**（`maxsteeel/nomount` `cd1cc931`，驱动版本 **24**，`CONFIG_NOMOUNT=y` 内建，无需 LKM） |
+| Droidspaces GKI | **已适配并实机验证**（`include/linux/sched.h` 将 `sysvsem`/`sysvshm` 移至 `ANDROID_KABI_RESERVE(6..8)`，`gki_defconfig` 启用 18 项必需/网络选项，`Droidspaces v7.6.0` 检查 `10/10` MUST、`11/11` RECOMMENDED、`13/15` OPTIONAL） |
 | 上游 Backport | 累计 **28 项**（含 2026-12-15 第 8/9 批新增 11 项，全部实机验证 + 双 ABI 零漂移） |
 | 稳定回退基线 | `487f6697b069`（6.6.144 时代的最后一个主分支提交，已实机稳跑）；更早 `90b552b79c82` / `7a6714fea2d9` |
 
 主分支 `bsp-rodin-v-oss-bp` 当前组合：
-**6.6.165（`mkp` 装载跳过 + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `963810b7`（35309）
-+ NoMount v2.3.1（`6849f00`）**。
+**6.6.166（`mkp` 装载跳过 + Droidspaces GKI + 28 项上游 Backport）+ SuSFS v2.4.0（`d7351e7b`）+ BakaSU `177b0144`（35354）
++ NoMount v2.4.0（`cd1cc931`）**。
 
 2026-12-09 的升级批次（`52adee3dc567` LTS 6.6.164 + `284e86dfd09c` SuSFS `d04eb3ae`
 + `e4dbac6589f2` NoMount v2.3.1）已实机验证通过：正常开机、相机正常。CI 同时收敛为
@@ -83,7 +84,9 @@
 该构建的类型基线曾固化到 `docs/abi-baseline.json`（10783 个类型），
 作为后续所有构建的 ABI 对照基准；2026-12-07 已按 6.6.163 的实机验证构建重新固化
 （10813 个类型，`origin = 6.6.163-403Forbidden-g28713455fa9d`）；2026-12-09 再按 6.6.164
-的实机验证构建固化（**10845** 个类型，`origin = 6.6.164-403Forbidden-gf384d135169c`，见 §1）。
+的实机验证构建固化（10845 个类型，`origin = 6.6.164-403Forbidden-gf384d135169c`）；
+2026-12-29 按实机验证通过 Droidspaces 检查的 `6.6.166-403Forbidden-g32da0d4dfb36-dirty`
+重新固化（**10961** 个类型，见 §1）。
 
 ### 2.3 已回退（详见 PATCH-AUDIT）
 
@@ -116,12 +119,12 @@
 
 | 项 | 值 |
 |---|---|
-| 内核模块 | BakaSU（ReSukiSU 分支），commit `963810b7`（`KSU_LOCAL_VERSION = 4609`） |
-| 版本号 | **35309**（`KSU_VERSION = 30000 + 4609 + 700`），UAPI 6 |
+| 内核模块 | BakaSU（ReSukiSU 分支），commit `177b0144`（`v1.0.0`，`KSU_LOCAL_VERSION = 4654`） |
+| 版本号 | **35354**（`KSU_VERSION = 30000 + 4654 + 700`），UAPI 6 |
 | SuSFS | **2.4.0**，内核侧同步至 `d7351e7b`（**官方** [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) `gki-android15-6.6`，编译期 564 项符号隐藏表；上游已自带 `SUS_TYPE_HLIST` 的 `type_value` 修复，见 §9.7） |
 | SELinux 隐藏增强补丁 | `55_selinux_hook_hide_susfs_artifacts.patch`、`56_selinuxfs_hide_sensitive_av.patch`，来自 [`omajili-manbu/susfs4ksu`（`gki-android15-6.6-mod`）](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) |
 | 关键编译开关 | `-DKSU_NO_PREINIT`（**不可移除**） |
-| NoMount | `v2.3.1`（`maxsteeel/nomount` `6849f00`，驱动版本 `23`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
+| NoMount | `v2.4.0`（`maxsteeel/nomount` `cd1cc931`，驱动版本 `24`）：`fs/nomount/` 内建 VFS 路径重定向，`CONFIG_NOMOUNT=y`，无 LKM；上游钉子记录在 `fs/nomount/.upstream-meta` |
 | 宏定义位置 | `tools/code_generation/code_generation.mk`、`tools/code_generation/preinit_runner/preinit_runner.mk`、`fs/Makefile`、`.github/workflows/sync-resukisu.yml` |
 
 ### 已解决的三个问题
@@ -172,7 +175,7 @@
 **管理器版本锁定**：CI 只打包与内核模块**同一提交**的官方 manager APK，
 避免版本错配。伪装版仅在当次上游构建提供时附带。
 
-Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>-<UTC时间戳>`（最新 Release 为 `v6.6.165-403Forbidden-g4a06f52d47ab-20261216-0149`）。
+Release 命名：`v<kernel>-<BUILD_USER>-g<short-sha>-<UTC时间戳>`（最新 CI Release 为 `v6.6.166-403Forbidden-g32da0d4dfb36-20261227-2310`）。
 每个 Release 捆绑**三个资产**：AnyKernel3 内核包 + 同一提交的 manager APK +
 与树内驱动版本匹配的 NoMount metamodule zip（NoMount 驱动已内建，metamodule 只提供
 userspace 侧，无需额外加载 LKM）。Release 说明由 `scripts/gen-release-notes.py` 生成：

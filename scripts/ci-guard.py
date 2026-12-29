@@ -89,6 +89,14 @@ REQUIRED_CONFIG = (
     # NoMount path-redirection subsystem (vendored fs/nomount/), the module
     # side of the NoMount metamodule.
     "CONFIG_NOMOUNT",
+    # Core Droidspaces GKI container options (backed by the task_struct
+    # ANDROID_KABI_RESERVE(6..8) patch in include/linux/sched.h).
+    "CONFIG_SYSVIPC",
+    "CONFIG_POSIX_MQUEUE",
+    "CONFIG_PID_NS",
+    "CONFIG_IPC_NS",
+    "CONFIG_USER_NS",
+    "CONFIG_DEVTMPFS",
 )
 
 # Any of these enabled (=y or =m) changes struct layout / adds instrumentation
@@ -110,6 +118,11 @@ FORBIDDEN_CONFIG = (
     "CONFIG_DEBUG_OBJECTS",
     "CONFIG_DEBUG_OBJECTS_FREE",
     "CONFIG_DEBUG_OBJECTS_TIMERS",
+    # Droidspaces optional options that break frozen GKI struct layouts (no
+    # kABI padding available), plus auto-mounting devtmpfs before Android init.
+    "CONFIG_CFS_BANDWIDTH",
+    "CONFIG_CGROUP_PIDS",
+    "CONFIG_DEVTMPFS_MOUNT",
 )
 
 # lib/zstd structs are allowed to differ from the frozen .stg snapshot (see
@@ -442,11 +455,52 @@ def check_ksu_pin(root: Path) -> Result:
             "the matching manager APKs from this value"
         )
 
+    # Also reject unconditional git-query reassignments after `KSU_VERSION :=`
+    # (upstream BakaSU introduced a duplicate block outside LOCAL_GIT_EXISTS).
+    after_ver = text.split("KSU_VERSION :=", 1)
+    if len(after_ver) == 2 and re.search(
+        r"^KSU_(?:TAG_NAME|COMMIT_SHA|BRANCH_NAME)\s*:=\s*\$\(shell\b",
+        after_ver[1],
+        re.MULTILINE,
+    ):
+        result.fail(
+            "unconditional $(shell ...) reassignment of KSU_TAG_NAME / "
+            "KSU_COMMIT_SHA / KSU_BRANCH_NAME after KSU_VERSION overrides "
+            "the pinned vendored values"
+        )
+
     if result.ok:
         result.note(
             f"KSU_LOCAL_VERSION={version.group(1)} (manager version "
             f"{30000 + int(version.group(1)) + 700}), KSU_COMMIT_SHA={commit.group(1)}"
         )
+    return result
+
+
+def check_droidspaces_kabi(root: Path) -> Result:
+    """include/linux/sched.h must keep sysvsem/sysvshm in kABI slots 6..8."""
+    result = Result("Droidspaces task_struct SYSVIPC kABI (include/linux/sched.h)")
+    path = root / "include/linux/sched.h"
+    text = read_text(path)
+    if text is None:
+        result.fail(f"cannot read {path}")
+        return result
+
+    if "ANDROID_KABI_USE(6, struct sysv_sem sysvsem);" not in text:
+        result.fail("sysvsem is not placed in ANDROID_KABI_USE(6, ...)")
+    if (
+        "_ANDROID_KABI_REPLACE(ANDROID_KABI_RESERVE(7); ANDROID_KABI_RESERVE(8), struct sysv_shm sysvshm);"
+        not in text
+    ):
+        result.fail("sysvshm is not placed in ANDROID_KABI_RESERVE(7..8)")
+    if re.search(r"^\s*struct\s+sysv_(?:sem|shm)\s+sysv(?:sem|shm)\s*;", text, re.MULTILINE):
+        result.fail(
+            "active sysvsem/sysvshm field found outside ANDROID_KABI slots - "
+            "this shifts task_struct layout and breaks the frozen GKI ABI"
+        )
+
+    if result.ok:
+        result.note("sysvsem in kABI 6, sysvshm in kABI 7..8 (task_struct ABI preserved)")
     return result
 
 
@@ -539,6 +593,7 @@ def pre_build_checks(root: Path) -> list[Result]:
         check_module_skip(root),
         check_susfs_type_value(root),
         check_no_preinit(root),
+        check_droidspaces_kabi(root),
         check_config(root / "arch/arm64/configs/gki_defconfig", "gki_defconfig"),
         check_nomount_wiring(root),
         check_susfs_upstream_sha(root),

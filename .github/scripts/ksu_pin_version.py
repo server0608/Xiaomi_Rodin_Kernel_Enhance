@@ -125,6 +125,29 @@ def main() -> int:
         lines[marker:end] = seg.split("\n")
         mode = "updated pinned values in vendored block"
 
+    # Strip upstream's stray unconditional git-query block right after
+    # KSU_VERSION if present; otherwise it overwrites the pinned values with
+    # the kernel repository's own tag/sha/dirty state.
+    dup_block = [
+        'KSU_TAG_NAME    := $(shell cd $(KSU_SRC); $(GIT_BIN) describe --abbrev=0 --tags 2>/dev/null || echo "v1.0.0")',
+        'KSU_COMMIT_SHA  := $(shell cd $(KSU_SRC); $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")',
+        'ifneq ($(shell cd $(KSU_SRC); $(GIT_BIN) diff-index --quiet HEAD; echo $$?),0)',
+        'KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)-dirty',
+        'endif',
+        'KSU_BRANCH_NAME := $(shell cd $(KSU_SRC); $(GIT_BIN) branch --show-current 2>/dev/null || echo "unknown")',
+    ]
+    cleaned = False
+    for i in range(len(lines) - len(dup_block) + 1):
+        if lines[i : i + len(dup_block)] == dup_block:
+            del lines[i : i + len(dup_block)]
+            # Collapse an extra blank line left behind.
+            if i > 0 and i < len(lines) and lines[i - 1] == "" and lines[i] == "":
+                del lines[i]
+            cleaned = True
+            break
+    if cleaned:
+        mode += " + removed stray unconditional git-query block"
+
     with open(args.kbuild, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
     print(

@@ -11,7 +11,7 @@
 | 设备 | 小米 Redmi Turbo 4 / POCO X7 Pro，代号 **rodin** |
 | SoC | MediaTek **MT6897** Dimensity 8400 Ultra，8× Cortex-A725（1+3+4） |
 | 系统 | HyperOS 3 / HyperOS 4（Android 16 / 17），**GKI** 架构，GKI 世代 `android15-6.6` |
-| 内核 | Linux **6.6.165**，arm64，`-mcpu=cortex-a725` |
+| 内核 | Linux **6.6.166**，arm64，`-mcpu=cortex-a725` |
 | 分支 | `bsp-rodin-v-oss-bp`（主构建分支） |
 | 基线 | AOSP `android15-6.6-lts`（ACK） |
 
@@ -199,18 +199,19 @@ curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/p
 
 ## 7. 当前状态速查
 
-- 内核 **6.6.165**（AOSP `android15-6.6-lts` @ `212c9ae8e217`，合并提交 `bfa54058dd0a`），主分支 `bsp-rodin-v-oss-bp`。
+- 内核 **6.6.166**（AOSP `android15-6.6-lts` @ `560b5a4e0cc5`，合并提交 `19bb1b3b3744`），主分支 `bsp-rodin-v-oss-bp`。
 - 相机死机已修复：`kernel/module/main.c` 装载期跳过厂商 `mkp`（`90a99d59242f`）。
+- 已适配 **Droidspaces GKI**（`include/linux/sched.h` 将 `sysvsem`/`sysvshm` 移至 `ANDROID_KABI_RESERVE(6..8)`，`gki_defconfig` 开启 18 项配置，`CFS_BANDWIDTH`/`CGROUP_PIDS`/`DEVTMPFS_MOUNT` 刻意保持关闭；实机 `Droidspaces v7.6.0` 检查 `10/10` MUST、`11/11` RECOMMENDED、`13/15` OPTIONAL）。
 - 已合入 backport **28 个**：9 个早期提交 + 8 个 2026-11-08 批次 + 11 个 2026-12-15 第 8/9 批
   （调度、内存/页缓存/ZRAM、网络、arm64，均已实机验证通过）。
-- Root/隐藏：BakaSU `963810b7`（**35309**，`v4.2.0-rc3`）+ SuSFS **v2.4.0** 内核侧 `d7351e7b`
+- Root/隐藏：BakaSU `177b0144`（**35354**，`v1.0.0`）+ SuSFS **v2.4.0** 内核侧 `d7351e7b`
   （上游已自带 `SUS_TYPE_HLIST` 修复、隔离进程 `uid>=90000` 修复、`selinux_hide` 优化，
   `symbol_hide` 为**编译期**实现，共 564 项）。
-- 内置 **NoMount `v2.3.1`**（`maxsteeel/nomount` `6849f00`，驱动版本 `23`，`CONFIG_NOMOUNT=y`）：
+- 内置 **NoMount `v2.4.0`**（`maxsteeel/nomount` `cd1cc931`，驱动版本 `24`，`CONFIG_NOMOUNT=y`）：
   VFS 路径重定向，**不改任何结构体与导出符号**。
 - 全部通过 `scripts/abi-guard.py` 校验，冻结 `.stg`（3,329 类型，仅允许 `lib/zstd` 3 个已知 `ZSTD_*` 差异）
-  + 本地基线（**10845** 类型）均无漂移。
-- 最新 CI Release：`v6.6.165-403Forbidden-g4a06f52d47ab-20261216-0149`（三资产捆绑：内核 zip + 同提交 manager APK + 匹配的 NoMount metamodule zip）；本地最新实机验证包与回退副本在 `out/` 与 `.local/rollback/`。
+  + 本地基线（**10961** 类型）均无漂移。
+- 最新 CI Release：`v6.6.166-403Forbidden-g32da0d4dfb36-20261227-2310`（三资产捆绑：内核 zip + 同提交 manager APK + 匹配的 NoMount metamodule zip）；本地最新实机验证包与回退副本在 `out/` 与 `.local/rollback/`。
 - CI 只有一个定时入口 `nightly-pipeline.yml`（02:37 UTC+8），一次构建一个 Release。
 
 完整台账见 [`docs/PROJECT-STATE.md`](docs/PROJECT-STATE.md)。

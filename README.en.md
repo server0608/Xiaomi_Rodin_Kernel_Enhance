@@ -1,10 +1,10 @@
 # Xiaomi Rodin Kernel Enhance
 
-[![Kernel](https://img.shields.io/badge/Kernel-6.6.165_LTS-blue)](https://kernel.org)
+[![Kernel](https://img.shields.io/badge/Kernel-6.6.166_LTS-blue)](https://kernel.org)
 [![Base](https://img.shields.io/badge/Base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
-[![Root](https://img.shields.io/badge/Root-BakaSU_35309-green)](https://github.com/Baka-SU/BakaSU)
+[![Root](https://img.shields.io/badge/Root-BakaSU_35354-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS_v2.4.0-green)](https://gitlab.com/simonpunk/susfs4ksu)
-[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.3.1-teal)](https://github.com/maxsteeel/nomount)
+[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.0-teal)](https://github.com/maxsteeel/nomount)
 [![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey)](LICENSES)
 
 [简体中文](README.md) | English
@@ -21,6 +21,7 @@ An enhanced Android GKI kernel for **Xiaomi Rodin** (Redmi Turbo 4 / POCO X7 Pro
 - **BakaSU built-in**: synced from [`Baka-SU/BakaSU` (`main`)](https://github.com/Baka-SU/BakaSU/tree/main) with full `metamodule=true` support, paired with the exact matching official manager APK in every Release.
 - **SuSFS v2.4.0 built-in**: synced from upstream [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) (`gki-android15-6.6`), including isolated-process (`uid >= 90000`) path-hiding fixes, upstream `SUS_TYPE_HLIST` context fixes, optimized `selinux_hide` hashing, and build-time symbol hiding — plus SELinux artifact-hiding enhancements (`55` / `56`, tied to the AVC spoof toggle) from [`omajili-manbu/susfs4ksu`](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod).
 - **NoMount driver built-in (`CONFIG_NOMOUNT=y`)**: vendored from [`maxsteeel/nomount`](https://github.com/maxsteeel/nomount). Redirects VFS paths at runtime **without creating `overlay`, `tmpfs`, or bind mounts**, needs no LKM, and modifies zero frozen GKI structs. Pair directly with the bundled `NoMount` metamodule zip from Releases.
+- **Droidspaces container support (GKI-safe)**: enables `SYSVIPC`, `POSIX_MQUEUE`, `PID`/`IPC`/`USER` namespaces, `DEVTMPFS`, `TMPFS` ACL/xattr, and IPv6 NAT / Macvlan / ipset / UFW / Fail2Ban networking per the [Droidspaces GKI guide](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md), placing `sysvsem`/`sysvshm` into `task_struct` `ANDROID_KABI_RESERVE(6..8)` slots so the frozen GKI ABI stays intact (verified with `Droidspaces v7.6.0`: `MUST HAVE 10/10`, `RECOMMENDED 11/11`, `OPTIONAL 13/15`; `CFS_BANDWIDTH` and `CGROUP_PIDS` remain intentionally off as they break the frozen ABI).
 
 ### Brick Protection
 - **Baseband-guard (BBG) LSM**: blocks unauthorized writes to critical partitions and device nodes at the kernel level ([vc-teahouse/Baseband-guard](https://github.com/vc-teahouse/Baseband-guard), allowlist tuned for `rodin`).
@@ -47,11 +48,11 @@ Tuning aims for a **balanced blend of responsiveness and battery life** — gain
 
 | Component | Current Version / Pin | Notes |
 |---|---|---|
-| **Linux Kernel** | **6.6.165 LTS** (AOSP `android15-6.6-lts` @ `212c9ae8e217`) | Includes `mkp`/`zram`/`zsmalloc` load-skip & 28 upstream backports |
-| **Root** | **BakaSU `v4.2.0-rc3`** (`963810b7` / Version Code `35309` / UAPI 6) | Use the matching manager APK from the same Release |
+| **Linux Kernel** | **6.6.166 LTS** (AOSP `android15-6.6-lts` @ `560b5a4e0cc5`) | Includes `mkp`/`zram`/`zsmalloc` load-skip, Droidspaces GKI & 28 backports |
+| **Root** | **BakaSU `v1.0.0`** (`177b0144` / Version Code `35354` / UAPI 6) | Use the matching manager APK from the same Release |
 | **Hiding** | **SuSFS `v2.4.0`** (`simonpunk/susfs4ksu` @ `d7351e7b`) | Build-time `symbol_hide` (564 entries) + SELinux 55/56 enhancements |
-| **Metamodule** | **NoMount `v2.3.1`** (`6849f00`, built-in driver protocol `v23`) | Zero-mount VFS redirection, no LKM needed |
-| **ABI Guard** | Frozen `.stg` (3,329 types) + local baseline (10,845 types) | Enforced on every build to protect vendor `.ko` layout compatibility |
+| **Metamodule** | **NoMount `v2.4.0`** (`cd1cc931`, built-in driver protocol `v24`) | Zero-mount VFS redirection, no LKM needed |
+| **ABI Guard** | Frozen `.stg` (3,329 types) + local baseline (10,961 types) | Enforced on every build to protect vendor `.ko` layout compatibility |
 
 ---
 
@@ -146,7 +147,7 @@ All **28** candidates below were individually audited, minimized, ABI-checked, a
 
 ## Branches
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (`6.6.165` + `mkp` skip + BakaSU `35309` + SuSFS `v2.4.0` + NoMount `v2.3.1` + 28 upstream backports + automated CI/CD)
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **main stable branch** (`6.6.166` + `mkp` skip + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.0` + 28 upstream backports + automated CI/CD)
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — archived diagnostic branches preserving the `6.6.162/163` camera-freeze investigation (fixed on main; kept for reference)
 
 ## Documentation & Support

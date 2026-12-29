@@ -643,3 +643,38 @@ definition {
 1. `0e05a469c29400eb6e35448ce7318581688a1806` — **ALREADY_APPLIED（no-op）**：其核心改动（costly `__GFP_NORETRY` 清除 `__GFP_DIRECT_RECLAIM`）已通过 Android LTS  cherry-pick `cf9e8e1ae904365e99f8493bf99c308eab573738` 进入本树基线（6.6.164 不存在 `defrag_mode`），无需重复合入。
 2. `752a0d1d483e9479f5c59519256fd190139d0b39` — **REJECT / SKIP_OR_DEFER**：仅针对 `flush_tlb_page()` 硬编码 level 3 TTL hint 在上游已被确认存在回归（`b7d9d2e3a8ab`："arm64: mm: __ptep_set_access_flags must hint correct TTL"，hugetlb/THP 路径通过 `pmdp_set_access_flags()` -> `__ptep_set_access_flags()` -> `__flush_tlb_page()` 传入 PMD/PUD 页表项导致 `check_hugetlb_options` 死锁）；同时 6.6.164 缺乏上游新 TLB API（`__do_flush_tlb_range`/`TLBF_*`），单独回移存在真实回归风险，予以排除。
 
+---
+
+## 第十批：2026-12-28 Droidspaces GKI 容器支持适配与 Kbuild 修复
+
+基线：`bsp-rodin-v-oss-bp` @ `32da0d4dfb36`（Linux `6.6.166` + BakaSU `177b0144` / `35354` + SuSFS `v2.4.0` `d7351e7b` + NoMount `v2.4.0` `cd1cc931`）。本节只追加记录，不改动前九批内容。
+
+### 1. Droidspaces GKI 适配
+
+参考规范：`ravindu644/Droidspaces-OSS` 的 `Documentation/Kernel-Configuration.md` 及 `GKI/below-kernel-6.12/`。
+
+- **`include/linux/sched.h`**：按 `001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch` 将 `#ifdef CONFIG_SYSVIPC` 下的 `struct sysv_sem sysvsem`（8 B）与 `struct sysv_shm sysvshm`（16 B）迁入 `ANDROID_KABI_USE(6, ...)` 与 `_ANDROID_KABI_REPLACE(ANDROID_KABI_RESERVE(7); ANDROID_KABI_RESERVE(8), ...)`。经 `pahole` 验证 `nameidata`（2112）→ `last_switch_count`（2120）零移位、`sysvsem` 位于 `3616`、`sysvshm` 位于 `3624`、`task_struct` 总尺寸保持 `4800 B`。Linux `6.6` 已移除 `struct user_struct::mq_bytes`，无需 `002` 补丁。
+- **`arch/arm64/configs/gki_defconfig`**：启用 18 项配置：
+  - IPC / Namespaces：`CONFIG_SYSVIPC=y`、`CONFIG_POSIX_MQUEUE=y`、`CONFIG_PID_NS=y`、`CONFIG_IPC_NS=y`、`CONFIG_USER_NS=y`
+  - Hardware / tmpfs：`CONFIG_DEVTMPFS=y`、`CONFIG_TMPFS_POSIX_ACL=y`、`CONFIG_TMPFS_XATTR=y`
+  - Networking（NAT / IPv6 NAT / Macvlan / UFW / Fail2Ban）：`CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y`、`CONFIG_IP6_NF_NAT=y`、`CONFIG_IP6_NF_TARGET_MASQUERADE=y`、`CONFIG_MACVLAN=y`、`CONFIG_NETFILTER_XT_TARGET_LOG=y`、`CONFIG_NETFILTER_XT_MATCH_RECENT=y`、`CONFIG_IP_SET=y`、`CONFIG_IP_SET_HASH_IP=y`、`CONFIG_IP_SET_HASH_NET=y`、`CONFIG_NETFILTER_XT_SET=y`
+- **刻意保持关闭（及原因）**：
+  - `CONFIG_CFS_BANDWIDTH`：破坏冻结 GKI ABI 且无 kABI 槽位兜底。
+  - `CONFIG_CGROUP_PIDS`：同上，破坏冻结 GKI ABI。
+  - `CONFIG_CGROUP_DEVICE`：可选且未开启。
+  - `CONFIG_DEVTMPFS_MOUNT`：避免内核在 Android `init` 之前抢先挂载 `/dev`。
+
+### 2. BakaSU `Kbuild` 重复 `git` 查询修复与门禁加固
+
+- **`drivers/kernelsu/Kbuild`**：移除 `0c69edc0fedb` 从上游带入、位于 `KSU_VERSION :=` 之后（`ifeq ($(LOCAL_GIT_EXISTS),1)` 保护之外）的 6 行无条件 `git` 查询块，修复 `KSU_VERSION_FULL` 被内核仓库 tag/sha/dirty 覆盖的问题。
+- **`.github/scripts/ksu_pin_version.py`**：同步追加剥离该重复块的逻辑，防止后续 `sync-resukisu` 再次引入。
+- **`scripts/ci-guard.py`**：新增 `check_droidspaces_kabi()`（校验 `sysvsem`/`sysvshm` 留在 kABI 6..8）、6 项核心 Droidspaces 必选配置与 3 项禁用配置（`CONFIG_CFS_BANDWIDTH`、`CONFIG_CGROUP_PIDS`、`CONFIG_DEVTMPFS_MOUNT`），并在 `check_ksu_pin()` 中拒绝 `KSU_VERSION :=` 之后的无条件 `$(shell ...)` 覆写。
+
+### 3. 构建、ABI 与实机验证
+
+- 全量构建：`6.6.166-403Forbidden-g32da0d4dfb36-dirty`，0 警告，`Image @0x38 = ARMd`、`Image.lz4 @0x00 = 02 21 4c 18`。
+- `vmlinux.symvers` 与已验证 `6.6.165` 对比（共有 `16,827` 符号）：仅 `45` 个上游 `6.6.165 -> 6.6.166` 符号变化（44 个 `nvme_*` + 1 个 `__xfrm_decode_session`），Droidspaces 改动引入的 CRC 变化数为 **0**；6 个本地缓存闭源 MTK `.ko` 的 `kmi-crc-check.py` 结果与 `6.6.165` 零新增差异。
+- ABI：`scripts/abi-guard.py --use-stg` **`3264/3329`** 通过（仅 3 个既有 `ZSTD_*` 差异）；本地基线 `docs/abi-baseline.json` 已刷新为 **`10,961`** 类型（`10961/10961` 匹配）。
+- 实机检查（`Droidspaces v7.6.0`）：**`[MUST HAVE] 10/10`**、**`[RECOMMENDED] 11/11`**、**`[OPTIONAL] 13/15`**（exit code 0，仅刻意关闭的 `CFS_BANDWIDTH` 与 `CGROUP_PIDS` 提示跳过）。
+- 归档回退包：`.local/rollback/1-FLASH-kernel-6.6.166-Droidspaces-NoMount240-SuSFS-d7351e7b-BakaSU35354.zip`（SHA-256：`19b61aaad0a805b1572b1ca6af434a7e9aa26aaf7e9a8b30ed59c89e77e0ff7d`）。
+

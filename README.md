@@ -1,10 +1,10 @@
 # Xiaomi Rodin Kernel Enhance
 
-[![Kernel](https://img.shields.io/badge/Kernel-6.6.165_LTS-blue)](https://kernel.org)
+[![Kernel](https://img.shields.io/badge/Kernel-6.6.166_LTS-blue)](https://kernel.org)
 [![Base](https://img.shields.io/badge/Base-MiCode%20bsp--rodin--v--oss-orange)](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/bsp-rodin-v-oss)
-[![Root](https://img.shields.io/badge/Root-BakaSU_35309-green)](https://github.com/Baka-SU/BakaSU)
+[![Root](https://img.shields.io/badge/Root-BakaSU_35354-green)](https://github.com/Baka-SU/BakaSU)
 [![SuSFS](https://img.shields.io/badge/Hiding-SuSFS_v2.4.0-green)](https://gitlab.com/simonpunk/susfs4ksu)
-[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.3.1-teal)](https://github.com/maxsteeel/nomount)
+[![NoMount](https://img.shields.io/badge/Metamodule-NoMount_v2.4.0-teal)](https://github.com/maxsteeel/nomount)
 [![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey)](LICENSES)
 
 简体中文 | [English](README.en.md)
@@ -21,6 +21,7 @@
 - **BakaSU 内置**：同步自 [`Baka-SU/BakaSU`（`main`）](https://github.com/Baka-SU/BakaSU/tree/main)，完整支持内核层 Root 与 `metamodule=true` 元模块生态，配合同提交官方 Manager 发布。
 - **SuSFS v2.4.0 内置**：同步自官方 [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu)（`gki-android15-6.6`），已合入隔离进程（`uid >= 90000`）路径隐藏修复、`SUS_TYPE_HLIST` 上下文修复、`selinux_hide` 哈希优化与编译期符号隐藏；同时保留源自 [`omajili-manbu/susfs4ksu`](https://github.com/omajili-manbu/susfs4ksu/tree/gki-android15-6.6-mod) 的 SELinux 痕迹隐藏增强（`55` / `56` 补丁，联动 AVC 欺骗开关）。
 - **NoMount 内置驱动（`CONFIG_NOMOUNT=y`）**：集成自 [`maxsteeel/nomount`](https://github.com/maxsteeel/nomount)，在内核 VFS 层做运行时路径重定向，**无需创建 `overlay` / `tmpfs` / bind 挂载点**，也无需额外加载 LKM，且不触碰任何冻结 GKI 结构体。配合 Release 中附带的 `NoMount` 元模块 zip 即可开箱即用。
+- **Droidspaces 容器支持（GKI 兼容）**：按 [Droidspaces GKI 配置规范](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md) 启用 `SYSVIPC`、`POSIX_MQUEUE`、`PID/IPC/USER` namespace、`DEVTMPFS`、`TMPFS` ACL/xattr 与 IPv6 NAT / Macvlan / ipset / UFW / Fail2Ban 所需网络选项，并将 `task_struct` 中的 `sysvsem`/`sysvshm` 迁入 `ANDROID_KABI_RESERVE(6..8)` 槽位以保持冻结 ABI 零漂移（实测 `Droidspaces v7.6.0` 检查：`MUST HAVE 10/10`、`RECOMMENDED 11/11`、`OPTIONAL 13/15`；仅按规范保持关闭会破坏冻结 ABI 的 `CFS_BANDWIDTH` 与 `CGROUP_PIDS`）。
 
 ### 防格机
 - **Baseband-guard (BBG) LSM**：来自 [vc-teahouse/Baseband-guard](https://github.com/vc-teahouse/Baseband-guard)，白名单已针对 `rodin` 适配，在内核层拦截对关键分区与设备节点的未授权写入。
@@ -47,11 +48,11 @@
 
 | 板块 | 当前版本 / 基线 | 说明 |
 |---|---|---|
-| **Linux 内核** | **6.6.165 LTS**（AOSP `android15-6.6-lts` @ `212c9ae8e217`） | 含 `mkp` / `zram` / `zsmalloc` 跳过与 28 项上游 Backport |
-| **Root 方案** | **BakaSU `v4.2.0-rc3`**（`963810b7` / Version Code `35309` / UAPI 6） | 请搭配同一 Release 中的官方 Manager |
+| **Linux 内核** | **6.6.166 LTS**（AOSP `android15-6.6-lts` @ `560b5a4e0cc5`） | 含 `mkp` / `zram` / `zsmalloc` 跳过、Droidspaces GKI 与 28 项上游 Backport |
+| **Root 方案** | **BakaSU `v1.0.0`**（`177b0144` / Version Code `35354` / UAPI 6） | 请搭配同一 Release 中的官方 Manager |
 | **隐藏框架** | **SuSFS `v2.4.0`**（`simonpunk/susfs4ksu` @ `d7351e7b`） | 含编译期 `symbol_hide`（564 项）与 SELinux 55/56 增强 |
-| **零挂载元模块** | **NoMount `v2.3.1`**（`6849f00`，内置驱动协议 `v23`） | 零挂载点 VFS 重定向，无需 LKM |
-| **ABI 门禁** | 冻结 `.stg`（3,329 类型）+ 本地基线（10,845 类型） | 每次构建强制比对，防止破坏原厂 `.ko` 结构体布局 |
+| **零挂载元模块** | **NoMount `v2.4.0`**（`cd1cc931`，内置驱动协议 `v24`） | 零挂载点 VFS 重定向，无需 LKM |
+| **ABI 门禁** | 冻结 `.stg`（3,329 类型）+ 本地基线（10,961 类型） | 每次构建强制比对，防止破坏原厂 `.ko` 结构体布局 |
 
 ---
 
@@ -146,7 +147,7 @@ sync-lts ─▶ sync-bakasu ─▶ sync-susfs ─▶ sync-nomount ─▶ build-k
 
 ## 分支说明
 
-- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（`6.6.165` + `mkp` 跳过 + BakaSU `35309` + SuSFS `v2.4.0` + NoMount `v2.3.1` + 28 项上游 Backport + 自动化 CI/CD）
+- [`bsp-rodin-v-oss-bp`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/bsp-rodin-v-oss-bp) — **主稳定分支**（`6.6.166` + `mkp` 跳过 + Droidspaces GKI + BakaSU `35354` + SuSFS `v2.4.0` + NoMount `v2.4.0` + 28 项上游 Backport + 自动化 CI/CD）
 - [`exp/6.6.162-susfs24`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.162-susfs24) / [`exp/6.6.163-detect1`](https://github.com/server0608/Xiaomi_Rodin_Kernel_Enhance/tree/exp/6.6.163-detect1) — 历史排查存档分支（记录 `6.6.162/163` 相机死机定位过程，根因已彻底修复，仅供追溯）
 
 ## 文档与反馈
