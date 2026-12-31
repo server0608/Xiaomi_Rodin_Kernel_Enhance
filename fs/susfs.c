@@ -130,8 +130,8 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 	key = susfs_av_rule_hash(s_type, t_type, c_type);
 	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
 		if (tmp_entry->s_type == s_type &&
-		    tmp_entry->t_type == t_type &&
-		    tmp_entry->c_type == c_type)
+			tmp_entry->t_type == t_type &&
+			tmp_entry->c_type == c_type)
 		{
 			// Do not apply any new orig_avd_allowed for matched entry.
 			goto unlock;
@@ -365,9 +365,13 @@ __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode)
 	uid_t uid = current_uid().val % 100000;
 	struct fuse_inode *fi = NULL;
 
-	if (uid < 10000) {
+	// Make sure we target for user apps only.
+	if (uid < 10000)
 		return false;
-	}
+
+	// Make sure root allowed apps can always see the sus paths.
+	if (!current->seccomp.mode)
+		return false;
 
 	if (!inode->i_mapping) {
 		SUSFS_LOGE("inode->i_mapping is NULL\n");
@@ -2452,7 +2456,7 @@ static int susfs_handle_sdcard_inode_event(struct fsnotify_mark *mark, u32 mask,
 											const struct qstr *file_name, u32 cookie)
 {
 	if (!file_name || file_name->len != 7 ||
-	    memcmp(file_name->name, "Android", 7))
+		memcmp(file_name->name, "Android", 7))
 		return 0;
 
 	if (test_and_set_bit(0, &sdcard_cleanup_scheduled))
@@ -2537,7 +2541,7 @@ void susfs_start_sdcard_monitor_fn(void) {
 }
 
 // - defer extra susfs works to workqueue after do_umount in ksu_handle_setresuid()
-//   so that we do not block there and reduce the risk of time side channel as much as possible.
+//	 so that we do not block there and reduce the risk of time side channel as much as possible.
 struct work_struct susfs_extra_works;
 static void susfs_run_extra_works(struct work_struct *work) {
 	if (!ksu_cred)
@@ -2548,7 +2552,7 @@ static void susfs_run_extra_works(struct work_struct *work) {
 }
 
 /* susfs_init */
-void susfs_init(void) {\
+void susfs_init(void) {
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
